@@ -96,6 +96,9 @@ export class PredatorManager {
         wrapper.userData.inner = inner;
         wrapper.userData.legs = [];
         wrapper.userData.rig = rig;
+        wrapper.userData.keyLight = light;
+        wrapper.userData.keyLightBase = config.lightIntensity;
+        wrapper.userData.fillLight = fill;
         return wrapper;
     }
 
@@ -154,9 +157,13 @@ export class PredatorManager {
             resetPose(predator.userData.rig);
         }
 
+        if (predator.userData.keyLight && predator.userData.keyLightBase !== undefined) {
+            predator.userData.keyLight.intensity = predator.userData.keyLightBase;
+        }
+
         const legs = predator.userData.legs || [];
         legs.forEach((leg) => {
-            leg.rotation.x = 0;
+            leg.rotation.set(0, 0, 0);
         });
 
         if (!predator.parent) {
@@ -419,6 +426,7 @@ export class PredatorManager {
         const startPosition = this.activePredator.position.clone();
         const targetGround = targetPosition.clone().setY(0);
         const approachDirection = targetGround.clone().sub(startPosition).setY(0).normalize();
+        const rightDirection = new THREE.Vector3(-approachDirection.z, 0, approachDirection.x);
         const isBear = this.activePredator.userData.type === 'bear';
         const rig = this.activePredator.userData.rig;
         const frontOffset = rig
@@ -426,19 +434,23 @@ export class PredatorManager {
             : (isBear ? 1.15 : 0.95);
         const stopDistance = Math.max(isBear ? 1.6 : 1.25, frontOffset + 0.6);
         const impactPosition = targetGround.clone().addScaledVector(approachDirection, -stopDistance);
-        const approachPosition = startPosition.clone().lerp(impactPosition, 0.56);
-        const impactHeight = isBear ? 0.12 : 0.32;
-        const jumpHeight = isBear ? 0.42 : 0.95;
+        const approachPosition = startPosition.clone().lerp(impactPosition, isBear ? 0.58 : 0.54);
+        const impactHeight = isBear ? 0 : 0.22;
+        const jumpHeight = isBear ? 0 : 0.78;
         const animalHeight = MODEL_SOURCES[this.activePredator.userData.type].height;
 
         const startTime = performance.now();
         const predator = this.activePredator;
         const inner = predator.userData.inner;
         const legs = predator.userData.legs || [];
+        const keyLight = predator.userData.keyLight;
+        const keyLightBase = predator.userData.keyLightBase ?? 1;
         const cameraStartPosition = this.camera.position.clone();
         const cameraStartQuaternion = this.camera.quaternion.clone();
         const cameraTargetQuaternion = new THREE.Quaternion();
         const cameraFocus = new THREE.Vector3();
+        const prevPosition = startPosition.clone();
+        let travelDistance = 0;
         let pounceProgress = 0;
 
         predator.scale.setScalar(1);
@@ -446,51 +458,90 @@ export class PredatorManager {
         const animate = () => {
             const elapsed = performance.now() - startTime;
             const progress = Math.min(elapsed / duration, 1);
+            let speed = 0;
+            let airborne = 0;
+            let turnBias = 0;
 
-            if (progress < 0.62) {
-                // Visible, measured approach with a smooth acceleration into the lunge.
-                const stalkProgress = progress / 0.62;
-                const easeProgress = stalkProgress * stalkProgress * (3 - 2 * stalkProgress);
-                predator.position.lerpVectors(startPosition, approachPosition, easeProgress);
-                predator.position.y = 0;
-
-                if (rig) {
-                    applyAttackPose(rig, progress, elapsed);
-                } else if (legs.length) {
-                    const walkCycle = elapsed * (isBear ? 0.008 : 0.011);
-                    legs.forEach((leg, i) => {
-                        leg.rotation.x = Math.sin(walkCycle + i * Math.PI / 2) * (isBear ? 0.22 : 0.3);
-                    });
-                } else if (inner) {
-                    inner.rotation.z = Math.sin(elapsed * 0.012) * 0.04;
+            if (isBear) {
+                const prevStridePhase = travelDistance * 3.2;
+                if (progress < 0.62) {
+                    const chargeT = progress / 0.62;
+                    const easeCharge = THREE.MathUtils.clamp(chargeT * chargeT * (2.2 - 1.2 * chargeT), 0, 1);
+                    speed = THREE.MathUtils.clamp(chargeT * 1.4, 0.35, 1)
+                        * (1 - THREE.MathUtils.smoothstep(progress, 0.54, 0.64));
+                    predator.position.lerpVectors(startPosition, approachPosition, easeCharge);
+                    predator.position.addScaledVector(rightDirection, Math.sin(prevStridePhase * 0.5) * 0.08 * speed);
+                    predator.position.y = Math.abs(Math.sin(prevStridePhase)) * 0.08 * speed;
+                } else {
+                    const lungeT = (progress - 0.62) / 0.38;
+                    const easeLunge = 1 - Math.pow(1 - lungeT, 3);
+                    predator.position.lerpVectors(approachPosition, impactPosition, easeLunge);
+                    predator.position.y = 0;
                 }
             } else {
-                // Fast lunge that stops outside the near clip instead of entering the camera.
-                pounceProgress = (progress - 0.62) / 0.38;
-                const easeProgress = 1 - Math.pow(1 - pounceProgress, 3);
-                predator.position.lerpVectors(approachPosition, impactPosition, easeProgress);
-                predator.position.y = impactHeight * easeProgress + Math.sin(pounceProgress * Math.PI) * jumpHeight;
-
-                if (rig) {
-                    applyAttackPose(rig, progress, elapsed);
-                } else if (legs.length) {
-                    legs.forEach((leg, i) => {
-                        leg.rotation.x = i < 2 ? -0.8 : 0.5;
-                    });
-                } else if (inner) {
-                    inner.rotation.z = 0;
-                    inner.rotation.x = -Math.sin(pounceProgress * Math.PI) * (isBear ? 0.12 : 0.3);
+                if (progress < 0.60) {
+                    const stalkMove = THREE.MathUtils.smoothstep(progress, 0, 0.50);
+                    const weave = Math.sin(stalkMove * Math.PI) * 0.42;
+                    turnBias = Math.cos(stalkMove * Math.PI) * (progress < 0.50 ? 1 : 0);
+                    speed = progress < 0.50 ? Math.sin((progress / 0.50) * Math.PI) : 0;
+                    predator.position.lerpVectors(startPosition, approachPosition, stalkMove);
+                    predator.position.addScaledVector(rightDirection, weave);
+                    predator.position.y = 0;
+                    pounceProgress = 0;
+                } else {
+                    pounceProgress = THREE.MathUtils.clamp((progress - 0.60) / 0.30, 0, 1);
+                    const easePounce = 1 - Math.pow(1 - pounceProgress, 2.4);
+                    airborne = 4 * pounceProgress * (1 - pounceProgress);
+                    predator.position.lerpVectors(approachPosition, impactPosition, easePounce);
+                    predator.position.y = impactHeight * easePounce + airborne * jumpHeight;
                 }
             }
 
-            // Face target without pitching the animal's feet into the air.
+            travelDistance += Math.hypot(predator.position.x - prevPosition.x, predator.position.z - prevPosition.z);
+            prevPosition.copy(predator.position);
+            const stridePhase = travelDistance * (isBear ? 3.2 : 4.2);
+
+            if (inner) {
+                if (isBear) {
+                    inner.rotation.z = Math.sin(stridePhase * 0.5) * 0.065 * speed;
+                    inner.rotation.x = 0;
+                } else {
+                    inner.rotation.z = -turnBias * 0.05;
+                    inner.rotation.x = progress >= 0.60 ? (pounceProgress - 0.42) * 0.38 * airborne : 0;
+                }
+            }
+
+            if (rig) {
+                applyAttackPose(rig, progress, elapsed, {
+                    stridePhase,
+                    speed,
+                    airborne,
+                    turnBias,
+                    swipeSide: 1
+                });
+            } else if (legs.length) {
+                if (progress < 0.62) {
+                    legs.forEach((leg, i) => {
+                        leg.rotation.x = Math.sin(stridePhase + i * Math.PI / 2) * (isBear ? 0.24 : 0.32) * speed;
+                    });
+                } else {
+                    legs.forEach((leg, i) => {
+                        leg.rotation.x = i < 2 ? -0.8 : 0.5;
+                    });
+                }
+            }
+
+            if (keyLight) {
+                keyLight.intensity = keyLightBase * (0.65 + 0.8 * THREE.MathUtils.smoothstep(progress, 0.1, 0.85));
+            }
+
             predator.lookAt(targetGround.x, predator.position.y, targetGround.z);
 
-            // Cinematic reveal: turn toward the animal even if the player looked away.
+            const rearBoost = isBear ? THREE.MathUtils.smoothstep(progress, 0.54, 0.72) * 0.04 : 0;
             this.camera.position.copy(cameraStartPosition);
             cameraFocus.set(
                 predator.position.x,
-                animalHeight * 0.55 + predator.position.y * 0.2,
+                animalHeight * (0.55 + rearBoost) + predator.position.y * 0.25,
                 predator.position.z
             );
             this.camera.lookAt(cameraFocus);
@@ -502,14 +553,31 @@ export class PredatorManager {
                 revealProgress
             );
 
-            // Increasing shake through the lunge, settling as the animal makes contact.
-            const lungeShake = pounceProgress > 0 ? Math.sin(pounceProgress * Math.PI) : 0;
-            const strikeProgress = THREE.MathUtils.clamp((progress - 0.84) / 0.16, 0, 1);
-            const strikeShake = progress > 0.84 ? Math.sin(strikeProgress * Math.PI) : 0;
-            const shake = lungeShake * 0.012 + strikeShake * 0.035;
-            this.camera.position.x += Math.sin(elapsed * 0.075) * shake;
-            this.camera.position.y += Math.sin(elapsed * 0.093 + 1.4) * shake * 0.65;
-            this.camera.rotateZ(Math.sin(elapsed * 0.061) * shake * 0.25);
+            const revealFlinch = THREE.MathUtils.smoothstep(progress, 0.08, 0.15)
+                * (1 - THREE.MathUtils.smoothstep(progress, 0.16, 0.24));
+            this.camera.position.y -= revealFlinch * 0.014;
+
+            if (isBear) {
+                if (progress > 0.08 && progress < 0.62) {
+                    const thud = Math.pow(Math.max(0, -Math.sin(stridePhase)), 6) * 0.022 * (0.4 + 0.6 * progress);
+                    this.camera.position.y -= thud;
+                }
+                if (progress > 0.78) {
+                    const swipeHit = THREE.MathUtils.clamp((progress - 0.78) / 0.22, 0, 1);
+                    const hitWave = Math.sin(swipeHit * Math.PI);
+                    this.camera.position.x -= hitWave * 0.045;
+                    this.camera.position.y -= hitWave * 0.022;
+                    this.camera.rotateZ(hitWave * 0.048 + Math.sin(elapsed * 0.07) * hitWave * 0.015);
+                }
+            } else {
+                const lungeShake = airborne * 0.012;
+                const biteProgress = THREE.MathUtils.clamp((progress - 0.84) / 0.16, 0, 1);
+                const biteShake = progress > 0.84 ? Math.sin(biteProgress * Math.PI) : 0;
+                const shake = lungeShake + biteShake * 0.036;
+                this.camera.position.x += Math.sin(elapsed * 0.085) * shake;
+                this.camera.position.y += Math.sin(elapsed * 0.105 + 1.4) * shake * 0.65 - biteShake * 0.035;
+                this.camera.rotateZ(Math.sin(elapsed * 0.068) * shake * 0.3);
+            }
 
             if (progress < 1) {
                 this.attackAnimationId = requestAnimationFrame(animate);

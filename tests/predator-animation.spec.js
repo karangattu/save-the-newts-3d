@@ -71,9 +71,27 @@ test.describe('Predator attack visibility', () => {
                 const targetGround = target.clone().setY(0);
                 const initialCameraRotation = camera.quaternion.clone();
                 const predator = manager.spawnPredator(predatorType, target);
-                const height = predator.userData.rig
-                    ? predator.userData.rig.box.max.y
+                const rig = predator.userData.rig;
+                const height = rig
+                    ? rig.box.max.y
                     : (predatorType === 'bear' ? 1.8 : 1.15);
+                let hindSymmetry = null;
+                if (rig) {
+                    predator.updateMatrixWorld(true);
+                    const blPos = new THREE.Vector3();
+                    const brPos = new THREE.Vector3();
+                    rig.bones.get('BLl').getWorldPosition(blPos);
+                    rig.bones.get('BRl').getWorldPosition(brPos);
+                    predator.worldToLocal(blPos);
+                    predator.worldToLocal(brPos);
+                    hindSymmetry = {
+                        blX: blPos.x,
+                        brX: brPos.x,
+                        blZ: blPos.z,
+                        brZ: brPos.z
+                    };
+                }
+                const hasTailTip = !!rig?.bones?.has('tailTip');
                 const samples = [];
                 let completed = false;
                 const duration = 900;
@@ -95,7 +113,8 @@ test.describe('Predator attack visibility', () => {
                     samples.push({
                         projected: projected.toArray(),
                         distance: predator.position.distanceTo(targetGround),
-                        height: predator.position.y
+                        height: predator.position.y,
+                        torsoYaw: rig ? rig.bones.get('chest').rotation.y : 0
                     });
                 };
 
@@ -127,9 +146,14 @@ test.describe('Predator attack visibility', () => {
                     }
 
                     const finalSample = samples[samples.length - 1];
+                    const yaws = samples.map((s) => s.torsoYaw);
                     return {
                         completed,
+                        hasTailTip,
+                        hindSymmetry,
                         sampleCount: samples.length,
+                        maxHeight: Math.max(...samples.map((s) => s.height)),
+                        torsoYawRange: Math.max(...yaws) - Math.min(...yaws),
                         allInView: samples.every(({ projected }) => (
                             Math.abs(projected[0]) < 1
                             && Math.abs(projected[1]) < 1
@@ -153,11 +177,21 @@ test.describe('Predator attack visibility', () => {
             }, type);
 
             expect(result.completed).toBe(true);
+            expect(result.hasTailTip).toBe(true);
             expect(result.sampleCount).toBeGreaterThan(10);
             expect(result.allInView).toBe(true);
             expect(result.finalDistance).toBeGreaterThan(1.2);
             expect(result.finalHeight).toBeLessThan(0.5);
             expect(result.cameraTurn).toBeGreaterThan(0.2);
+
+            if (type === 'mountain lion') {
+                expect(result.maxHeight).toBeGreaterThan(0.5);
+                expect(Math.abs(result.hindSymmetry.blX + result.hindSymmetry.brX)).toBeLessThan(0.02);
+                expect(Math.abs(result.hindSymmetry.blZ - result.hindSymmetry.brZ)).toBeLessThan(0.02);
+            } else {
+                expect(result.maxHeight).toBeLessThan(0.25);
+                expect(result.torsoYawRange).toBeGreaterThan(0.35);
+            }
         });
     }
 });
