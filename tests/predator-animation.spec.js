@@ -76,49 +76,80 @@ test.describe('Predator attack visibility', () => {
                     : (predatorType === 'bear' ? 1.8 : 1.15);
                 const samples = [];
                 let completed = false;
+                const duration = 900;
+                const frameStepMs = 30;
+                const maxFrames = 200;
+                let now = 0;
+                let nextFrameId = 1;
+                const scheduledFrames = new Map();
+                const originalNow = performance.now;
+                const hasOwnNow = Object.prototype.hasOwnProperty.call(performance, 'now');
+                const originalRAF = window.requestAnimationFrame;
+                const originalCancelRAF = window.cancelAnimationFrame;
 
-                await new Promise((resolve) => {
-                    manager.animateAttack(target, 900, () => {
+                const recordSample = () => {
+                    scene.updateMatrixWorld(true);
+                    const center = predator.position.clone();
+                    center.y += height * 0.55;
+                    const projected = center.project(camera);
+                    samples.push({
+                        projected: projected.toArray(),
+                        distance: predator.position.distanceTo(targetGround),
+                        height: predator.position.y
+                    });
+                };
+
+                performance.now = () => now;
+                window.requestAnimationFrame = (callback) => {
+                    const id = nextFrameId++;
+                    scheduledFrames.set(id, callback);
+                    return id;
+                };
+                window.cancelAnimationFrame = (id) => {
+                    scheduledFrames.delete(id);
+                };
+
+                try {
+                    manager.animateAttack(target, duration, () => {
                         completed = true;
                     });
+                    recordSample();
 
-                    const sample = () => {
-                        scene.updateMatrixWorld(true);
-                        const center = predator.position.clone();
-                        center.y += height * 0.55;
-                        const projected = center.project(camera);
-                        samples.push({
-                            projected: projected.toArray(),
-                            distance: predator.position.distanceTo(targetGround),
-                            height: predator.position.y
-                        });
-
-                        if (completed) {
-                            resolve();
-                        } else {
-                            requestAnimationFrame(sample);
+                    for (let frame = 0; frame < maxFrames && !completed; frame++) {
+                        now += frameStepMs;
+                        const callbacks = [...scheduledFrames.values()];
+                        scheduledFrames.clear();
+                        if (callbacks.length === 0) break;
+                        for (const callback of callbacks) {
+                            callback(now);
                         }
+                        recordSample();
+                    }
+
+                    const finalSample = samples[samples.length - 1];
+                    return {
+                        completed,
+                        sampleCount: samples.length,
+                        allInView: samples.every(({ projected }) => (
+                            Math.abs(projected[0]) < 1
+                            && Math.abs(projected[1]) < 1
+                            && projected[2] > -1
+                            && projected[2] < 1
+                        )),
+                        finalDistance: finalSample.distance,
+                        finalHeight: finalSample.height,
+                        cameraTurn: camera.quaternion.angleTo(initialCameraRotation)
                     };
-
-                    requestAnimationFrame(sample);
-                });
-
-                const finalSample = samples[samples.length - 1];
-                const result = {
-                    completed,
-                    sampleCount: samples.length,
-                    allInView: samples.every(({ projected }) => (
-                        Math.abs(projected[0]) < 1
-                        && Math.abs(projected[1]) < 1
-                        && projected[2] > -1
-                        && projected[2] < 1
-                    )),
-                    finalDistance: finalSample.distance,
-                    finalHeight: finalSample.height,
-                    cameraTurn: camera.quaternion.angleTo(initialCameraRotation)
-                };
-                manager.reset();
-                return result;
+                } finally {
+                    manager.reset();
+                    if (hasOwnNow) {
+                        performance.now = originalNow;
+                    } else {
+                        delete performance.now;
+                    }
+                    window.requestAnimationFrame = originalRAF;
+                    window.cancelAnimationFrame = originalCancelRAF;
+                }
             }, type);
 
             expect(result.completed).toBe(true);
