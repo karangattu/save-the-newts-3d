@@ -17,6 +17,8 @@ describe('graphics profile resolution', () => {
         expect(profile.highDetail).toBe(true);
         expect(profile.antialias).toBe(true);
         expect(profile.shadows).toBe(true);
+        expect(profile.maxPixelRatio).toBe(3);
+        expect(profile.shadowMapSize).toBe(2048);
         expect(profile.textureScale).toBe(2);
     });
 
@@ -32,10 +34,12 @@ describe('graphics profile resolution', () => {
         expect(profile.highDetail).toBe(false);
         expect(profile.antialias).toBe(false);
         expect(profile.shadows).toBe(false);
+        expect(profile.maxPixelRatio).toBe(2);
+        expect(profile.shadowMapSize).toBe(512);
         expect(profile.textureScale).toBe(1);
     });
 
-    test('desktop keeps full detail at standard texture size', () => {
+    test('desktop gets full detail, 2x procedural textures, and 2048 shadows', () => {
         const profile = resolveGraphicsProfile({
             isMobile: false,
             userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
@@ -45,7 +49,9 @@ describe('graphics profile resolution', () => {
         expect(profile.name).toBe('desktop');
         expect(profile.qualityLevel).toBe(3);
         expect(profile.highDetail).toBe(true);
-        expect(profile.textureScale).toBe(1);
+        expect(profile.maxPixelRatio).toBe(3);
+        expect(profile.shadowMapSize).toBe(2048);
+        expect(profile.textureScale).toBe(2);
     });
 
     test('quality query parameter can force low or high detail', () => {
@@ -56,6 +62,7 @@ describe('graphics profile resolution', () => {
         });
         expect(low.qualityLevel).toBe(1);
         expect(low.highDetail).toBe(false);
+        expect(low.shadowMapSize).toBe(512);
 
         const high = resolveGraphicsProfile({
             isMobile: true,
@@ -64,6 +71,8 @@ describe('graphics profile resolution', () => {
         });
         expect(high.qualityLevel).toBe(3);
         expect(high.highDetail).toBe(true);
+        expect(high.maxPixelRatio).toBe(3);
+        expect(high.shadowMapSize).toBe(2048);
         expect(high.textureScale).toBe(2);
     });
 });

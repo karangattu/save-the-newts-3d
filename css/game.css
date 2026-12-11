@@ -742,23 +742,25 @@ button:active:not(:disabled) {
     inset: 0;
     pointer-events: none;
     z-index: 35;
-    opacity: 0.16;
+    opacity: 0.08;
     mix-blend-mode: multiply;
     transition: background 1.5s ease, opacity 1.5s ease;
 }
 
 body[data-level="1"] #color-grade {
     background: rgba(25, 35, 110, 0.7);
+    opacity: 0.08;
 }
 
 body[data-level="2"] #color-grade {
     background: rgba(105, 35, 80, 0.65);
+    opacity: 0.10;
     mix-blend-mode: color;
 }
 
 body[data-level="3"] #color-grade {
     background: rgba(25, 45, 70, 0.8);
-    opacity: 0.22;
+    opacity: 0.12;
     mix-blend-mode: multiply;
 }
 

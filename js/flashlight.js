@@ -47,12 +47,20 @@ export class Flashlight {
         this.spotlight.distance = this.highDetail ? 85 : 80;
         this.spotlight.castShadow = this.highDetail;
 
-        this.spotlight.shadow.mapSize.width = 1024;
-        this.spotlight.shadow.mapSize.height = 1024;
+        this.spotlight.shadow.mapSize.width = 2048;
+        this.spotlight.shadow.mapSize.height = 2048;
+        this.spotlight.shadow.radius = 2;
         this.spotlight.shadow.camera.near = 0.5;
-        this.spotlight.shadow.camera.far = 40;
-        this.spotlight.shadow.bias = -0.0001;
-        this.spotlight.shadow.normalBias = 0.02;
+        this.spotlight.shadow.camera.far = 48;
+        this.spotlight.shadow.bias = -0.00015;
+        this.spotlight.shadow.normalBias = 0.018;
+
+        if (this.highDetail) {
+            this.beamTexture = this.createBeamTexture();
+            if (this.beamTexture) {
+                this.spotlight.map = this.beamTexture;
+            }
+        }
 
         this.camera.add(this.spotlight);
         this.spotlight.position.set(0, 0, 0);
@@ -84,14 +92,66 @@ export class Flashlight {
         this.setQualityLevel(this.qualityLevel);
     }
 
+    createBeamTexture() {
+        if (typeof document === 'undefined') return null;
+        const size = 256;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const c = size / 2;
+        const grad = ctx.createRadialGradient(c, c, 0, c, c, c);
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.35, '#f8f8f8');
+        grad.addColorStop(0.55, '#b8b8b8');
+        grad.addColorStop(0.75, '#484848');
+        grad.addColorStop(0.92, '#101010');
+        grad.addColorStop(1, '#000000');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, size, size);
+
+        const texture = new THREE.CanvasTexture(canvas);
+        texture.wrapS = THREE.ClampToEdgeWrapping;
+        texture.wrapT = THREE.ClampToEdgeWrapping;
+        texture.generateMipmaps = false;
+        texture.minFilter = THREE.LinearFilter;
+        texture.magFilter = THREE.LinearFilter;
+        texture.colorSpace = THREE.SRGBColorSpace;
+        return texture;
+    }
+
+    createConeAlphaTexture() {
+        if (typeof document === 'undefined') return null;
+        const canvas = document.createElement('canvas');
+        canvas.width = 128;
+        canvas.height = 256;
+        const ctx = canvas.getContext('2d');
+        const grad = ctx.createLinearGradient(0, 0, 0, 256);
+        grad.addColorStop(0, '#000000');
+        grad.addColorStop(0.15, '#b0b0b0');
+        grad.addColorStop(0.35, '#ffffff');
+        grad.addColorStop(0.75, '#707070');
+        grad.addColorStop(1, '#000000');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 128, 256);
+
+        const texture = new THREE.CanvasTexture(canvas);
+        texture.wrapS = THREE.ClampToEdgeWrapping;
+        texture.wrapT = THREE.ClampToEdgeWrapping;
+        texture.minFilter = THREE.LinearFilter;
+        texture.magFilter = THREE.LinearFilter;
+        return texture;
+    }
+
     createVolumetricCone() {
         const coneLength = 15;
         const coneRadius = Math.tan(0.5) * coneLength;
-        const coneGeo = new THREE.ConeGeometry(coneRadius, coneLength, 12, 1, true);
+        const coneGeo = new THREE.ConeGeometry(coneRadius, coneLength, 32, 1, true);
         coneGeo.rotateX(Math.PI / 2);
         coneGeo.translate(0, 0, -coneLength / 2);
 
-        this.coneMaterial = new THREE.MeshBasicMaterial({
+        this.coneAlphaTexture = this.createConeAlphaTexture();
+        const coneMatOptions = {
             color: 0xfff5e0,
             transparent: true,
             opacity: 0.035,
@@ -99,7 +159,11 @@ export class Flashlight {
             depthWrite: false,
             side: THREE.FrontSide,
             fog: false
-        });
+        };
+        if (this.coneAlphaTexture) {
+            coneMatOptions.alphaMap = this.coneAlphaTexture;
+        }
+        this.coneMaterial = new THREE.MeshBasicMaterial(coneMatOptions);
 
         this.volumetricCone = new THREE.Mesh(coneGeo, this.coneMaterial);
         this.volumetricCone.frustumCulled = false;
@@ -215,7 +279,11 @@ export class Flashlight {
         const shadowEnabled = this.highDetail && this.qualityLevel >= 2;
         this.spotlight.castShadow = shadowEnabled;
 
-        const shadowSize = this.qualityLevel <= 1 ? 256 : (this.qualityLevel === 2 ? 512 : 1024);
+        const shadowSize = this.qualityLevel <= 1 ? 512 : (this.qualityLevel === 2 ? 1024 : 2048);
+        if (this.spotlight.shadow.map && this.spotlight.shadow.mapSize.width !== shadowSize) {
+            this.spotlight.shadow.map.dispose();
+            this.spotlight.shadow.map = null;
+        }
         this.spotlight.shadow.mapSize.width = shadowSize;
         this.spotlight.shadow.mapSize.height = shadowSize;
 

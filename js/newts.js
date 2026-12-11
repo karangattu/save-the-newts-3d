@@ -6,28 +6,76 @@ const _scaledDir = new THREE.Vector3();
 let wartyBumpMap = null;
 function getWartyBumpMap() {
     if (wartyBumpMap) return wartyBumpMap;
+    if (typeof document === 'undefined') return null;
 
+    const size = 512;
     const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 256;
+    canvas.width = size;
+    canvas.height = size;
     const ctx = canvas.getContext('2d');
 
     ctx.fillStyle = '#808080';
-    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillRect(0, 0, size, size);
 
-    for (let i = 0; i < 500; i++) {
-        const x = Math.random() * 256;
-        const y = Math.random() * 256;
-        const radius = 1.5 + Math.random() * 4.5;
-        
+    for (let i = 0; i < 1200; i++) {
+        const x = Math.random() * size;
+        const y = Math.random() * size;
+        const radius = 1.5 + Math.random() * 6.5;
+
         const grad = ctx.createRadialGradient(x, y, 0, x, y, radius);
-        grad.addColorStop(0, '#d8d8d8');
-        grad.addColorStop(0.45, '#b4b4b4');
+        grad.addColorStop(0, '#e2e2e2');
+        grad.addColorStop(0.45, '#b6b6b6');
         grad.addColorStop(1, '#808080');
-        
+
         ctx.fillStyle = grad;
         ctx.beginPath();
         ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    for (let i = 0; i < 1600; i++) {
+        const x = Math.random() * size;
+        const y = Math.random() * size;
+        ctx.fillStyle = Math.random() > 0.5 ? 'rgba(215,215,215,0.28)' : 'rgba(95,95,95,0.25)';
+        ctx.fillRect(x, y, 1.5, 1.5);
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(3, 1.5);
+    texture.generateMipmaps = true;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+    texture.anisotropy = 8;
+    wartyBumpMap = texture;
+    return wartyBumpMap;
+}
+
+let newtRoughnessMap = null;
+function getNewtRoughnessMap() {
+    if (newtRoughnessMap) return newtRoughnessMap;
+    if (typeof document === 'undefined') return null;
+
+    const size = 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+
+    ctx.fillStyle = '#525252';
+    ctx.fillRect(0, 0, size, size);
+
+    for (let i = 0; i < 900; i++) {
+        const x = Math.random() * size;
+        const y = Math.random() * size;
+        const r = 2 + Math.random() * 8;
+        const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
+        grad.addColorStop(0, '#383838');
+        grad.addColorStop(1, 'rgba(90,90,90,0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
     }
 
@@ -38,8 +86,58 @@ function getWartyBumpMap() {
     texture.generateMipmaps = true;
     texture.minFilter = THREE.LinearMipmapLinearFilter;
     texture.magFilter = THREE.LinearFilter;
-    wartyBumpMap = texture;
-    return wartyBumpMap;
+    texture.anisotropy = 8;
+    newtRoughnessMap = texture;
+    return newtRoughnessMap;
+}
+
+let sparkTexture = null;
+function getSparkTexture() {
+    if (sparkTexture) return sparkTexture;
+    if (typeof document === 'undefined') return null;
+
+    const size = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    const c = size / 2;
+    const grad = ctx.createRadialGradient(c, c, 0, c, c, c);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.28, 'rgba(255,255,255,0.8)');
+    grad.addColorStop(0.65, 'rgba(255,255,255,0.2)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    sparkTexture = texture;
+    return sparkTexture;
+}
+
+let splatTexture = null;
+function getSplatTexture() {
+    if (splatTexture) return splatTexture;
+    if (typeof document === 'undefined') return null;
+
+    const size = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    const c = size / 2;
+    const grad = ctx.createRadialGradient(c, c, 4, c, c, c * 0.9);
+    grad.addColorStop(0, 'rgba(120,40,10,0.95)');
+    grad.addColorStop(0.6, 'rgba(70,28,6,0.8)');
+    grad.addColorStop(1, 'rgba(40,16,4,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    splatTexture = texture;
+    return splatTexture;
 }
 
 export class NewtManager {
@@ -111,34 +209,47 @@ export class NewtManager {
     createNewtMesh() {
         const group = new THREE.Group();
 
-        const detail = this.qualityLevel <= 1 ? 6 : 8;
-        const capsuleSegments = this.qualityLevel <= 1 ? 3 : 4;
+        const high = !this.isLowEnd && this.qualityLevel > 1;
+        const detail = high ? 16 : (this.qualityLevel <= 1 ? 6 : 8);
+        const capsuleSegments = high ? 8 : (this.qualityLevel <= 1 ? 3 : 4);
 
         const bumpMap = getWartyBumpMap();
+        const roughnessMap = getNewtRoughnessMap();
+        const MaterialClass = high ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
 
-        const bodyMaterial = new THREE.MeshStandardMaterial({
+        const bodyMatOptions = {
             color: 0x5C1A0A,
-            roughness: 0.38,
+            roughness: 0.36,
             metalness: 0.05,
             bumpMap: bumpMap,
-            bumpScale: 0.012,
-            roughnessMap: bumpMap
-        });
-
-        const bellyMaterial = new THREE.MeshStandardMaterial({
+            bumpScale: 0.014,
+            roughnessMap: roughnessMap || bumpMap
+        };
+        const bellyMatOptions = {
             color: 0xF07020,
-            roughness: 0.38,
+            roughness: 0.36,
             metalness: 0.05,
             bumpMap: bumpMap,
-            bumpScale: 0.01,
-            roughnessMap: bumpMap
-        });
+            bumpScale: 0.011,
+            roughnessMap: roughnessMap || bumpMap
+        };
+        if (high) {
+            bodyMatOptions.clearcoat = 0.65;
+            bodyMatOptions.clearcoatRoughness = 0.22;
+            bellyMatOptions.clearcoat = 0.65;
+            bellyMatOptions.clearcoatRoughness = 0.22;
+        }
+
+        const bodyMaterial = new MaterialClass(bodyMatOptions);
+        const bellyMaterial = new MaterialClass(bellyMatOptions);
 
         const bodyGeometry = new THREE.CapsuleGeometry(0.14, 0.5, capsuleSegments, detail);
         const body = new THREE.Mesh(bodyGeometry, bodyMaterial);
         body.rotation.z = Math.PI / 2;
         body.scale.set(1, 0.8, 1.2);
         body.position.set(0, 0.12, 0);
+        body.castShadow = !this.isLowEnd;
+        body.receiveShadow = !this.isLowEnd;
         group.add(body);
 
         const bellyGeometry = new THREE.CapsuleGeometry(0.13, 0.48, capsuleSegments, detail);
@@ -146,6 +257,8 @@ export class NewtManager {
         belly.rotation.z = Math.PI / 2;
         belly.scale.set(1, 0.6, 1.15);
         belly.position.set(0, 0.06, 0);
+        belly.castShadow = !this.isLowEnd;
+        belly.receiveShadow = !this.isLowEnd;
         group.add(belly);
 
         const headGroup = new THREE.Group();
@@ -153,6 +266,8 @@ export class NewtManager {
         const headGeometry = new THREE.SphereGeometry(0.14, detail, detail);
         const head = new THREE.Mesh(headGeometry, bodyMaterial);
         head.scale.set(1.2, 0.6, 1.15);
+        head.castShadow = !this.isLowEnd;
+        head.receiveShadow = !this.isLowEnd;
         headGroup.add(head);
 
         const headBellyGeometry = new THREE.SphereGeometry(0.13, detail, detail);
@@ -164,9 +279,9 @@ export class NewtManager {
         headGroup.position.set(0.38, 0.12, 0);
         group.add(headGroup);
 
-        const eyeGeometry = new THREE.SphereGeometry(0.04, 8, 8);
-        const pupilGeometry = new THREE.SphereGeometry(0.018, 6, 6);
-        pupilGeometry.scale(1, 1, 0.35); // flatten pupil
+        const eyeGeometry = new THREE.SphereGeometry(0.04, high ? 16 : 8, high ? 14 : 8);
+        const pupilGeometry = new THREE.SphereGeometry(0.018, high ? 12 : 6, high ? 10 : 6);
+        pupilGeometry.scale(1, 1, 0.35);
 
         const leftEyeMaterial = new THREE.MeshStandardMaterial({
             color: 0xFFAA00,
@@ -183,7 +298,7 @@ export class NewtManager {
 
         const leftEye = new THREE.Mesh(eyeGeometry, leftEyeMaterial);
         const leftPupil = new THREE.Mesh(pupilGeometry, pupilMaterial);
-        leftPupil.position.set(0, 0, 0.036); // position at the front of the iris
+        leftPupil.position.set(0, 0, 0.036);
         leftEye.add(leftPupil);
         leftEye.position.set(0.42, 0.16, 0.1);
         leftEye.rotation.y = Math.PI / 6;
@@ -199,9 +314,9 @@ export class NewtManager {
         rightEye.rotation.x = -Math.PI / 12;
         group.add(rightEye);
 
-        const eyelidGeometry = new THREE.SphereGeometry(0.042, 8, 8);
-        eyelidGeometry.scale(1, 0.4, 1.15); // flatten/extend it to cover the lower eye
-        
+        const eyelidGeometry = new THREE.SphereGeometry(0.042, high ? 14 : 8, high ? 10 : 8);
+        eyelidGeometry.scale(1, 0.4, 1.15);
+
         const leftEyelidMaterial = new THREE.MeshStandardMaterial({
             color: 0xFFAA00,
             roughness: 0.7,
@@ -224,6 +339,8 @@ export class NewtManager {
         const tail = new THREE.Mesh(tailGeometry, bodyMaterial);
         tail.rotation.z = Math.PI / 2;
         tail.scale.set(1.0, 1.0, 0.35);
+        tail.castShadow = !this.isLowEnd;
+        tail.receiveShadow = !this.isLowEnd;
 
         const tailBellyGeometry = new THREE.ConeGeometry(0.11, 0.6, detail);
         const tailBelly = new THREE.Mesh(tailBellyGeometry, bellyMaterial);
@@ -244,7 +361,7 @@ export class NewtManager {
             legGroup.position.set(x, 0.1, z);
 
             const legMesh = new THREE.Mesh(
-                new THREE.CapsuleGeometry(0.035, 0.16, 3, detail),
+                new THREE.CapsuleGeometry(0.035, 0.16, high ? 6 : 3, detail),
                 bodyMaterial
             );
             legMesh.position.y = -0.07;
@@ -709,7 +826,8 @@ export class NewtManager {
 
         const material = new THREE.PointsMaterial({
             color: isBonus ? 0xff4444 : 0x44ff88,
-            size: 0.15,
+            map: getSparkTexture(),
+            size: 0.22,
             transparent: true,
             opacity: 1.0,
             blending: THREE.AdditiveBlending,
@@ -778,12 +896,14 @@ export class NewtManager {
     }
 
     createSplatEffect(position) {
-        const splatGeometry = new THREE.CircleGeometry(0.4, 8);
+        const splatGeometry = new THREE.CircleGeometry(0.45, 16);
+        const splatTex = getSplatTexture();
         const splatMaterial = new THREE.MeshStandardMaterial({
             color: 0x442200,
-            roughness: 0.9,
+            map: splatTex,
+            roughness: 0.7,
             transparent: true,
-            opacity: 0.8
+            opacity: 0.85
         });
         const splat = new THREE.Mesh(splatGeometry, splatMaterial);
         splat.rotation.x = -Math.PI / 2;

@@ -86,26 +86,34 @@ export class CarManager {
     }
 
     createConeTexture() {
+        if (typeof document === 'undefined') return null;
+        const size = 256;
         const canvas = document.createElement('canvas');
-        canvas.width = 128;
-        canvas.height = 128;
+        canvas.width = size;
+        canvas.height = size;
         const ctx = canvas.getContext('2d');
-        // Bright at the bumper (v=0), fading with distance; soft side falloff.
-        const vertical = ctx.createLinearGradient(0, 0, 0, 128);
-        vertical.addColorStop(0, 'rgba(255,242,214,0.85)');
-        vertical.addColorStop(0.5, 'rgba(255,242,214,0.28)');
+        const vertical = ctx.createLinearGradient(0, 0, 0, size);
+        vertical.addColorStop(0, 'rgba(255,245,220,0.9)');
+        vertical.addColorStop(0.25, 'rgba(255,242,214,0.58)');
+        vertical.addColorStop(0.55, 'rgba(255,242,214,0.24)');
+        vertical.addColorStop(0.82, 'rgba(255,242,214,0.06)');
         vertical.addColorStop(1, 'rgba(255,242,214,0)');
         ctx.fillStyle = vertical;
-        ctx.fillRect(0, 0, 128, 128);
+        ctx.fillRect(0, 0, size, size);
         ctx.globalCompositeOperation = 'destination-in';
-        const horizontal = ctx.createLinearGradient(0, 0, 128, 0);
+        const horizontal = ctx.createLinearGradient(0, 0, size, 0);
         horizontal.addColorStop(0, 'rgba(0,0,0,0)');
-        horizontal.addColorStop(0.25, 'rgba(0,0,0,1)');
-        horizontal.addColorStop(0.75, 'rgba(0,0,0,1)');
+        horizontal.addColorStop(0.18, 'rgba(0,0,0,0.65)');
+        horizontal.addColorStop(0.32, 'rgba(0,0,0,1)');
+        horizontal.addColorStop(0.68, 'rgba(0,0,0,1)');
+        horizontal.addColorStop(0.82, 'rgba(0,0,0,0.65)');
         horizontal.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = horizontal;
-        ctx.fillRect(0, 0, 128, 128);
+        ctx.fillRect(0, 0, size, size);
         const texture = new THREE.CanvasTexture(canvas);
+        texture.generateMipmaps = true;
+        texture.minFilter = THREE.LinearMipmapLinearFilter;
+        texture.magFilter = THREE.LinearFilter;
         texture.colorSpace = THREE.SRGBColorSpace;
         return texture;
     }
@@ -178,16 +186,21 @@ export class CarManager {
     }
 
     createGlowTexture() {
+        if (typeof document === 'undefined') return null;
+        const size = 256;
         const canvas = document.createElement('canvas');
-        canvas.width = 128;
-        canvas.height = 128;
+        canvas.width = size;
+        canvas.height = size;
         const ctx = canvas.getContext('2d');
-        const grad = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+        const c = size / 2;
+        const grad = ctx.createRadialGradient(c, c, 0, c, c, c);
         grad.addColorStop(0, 'rgba(255,255,255,1)');
-        grad.addColorStop(0.35, 'rgba(255,255,255,0.45)');
+        grad.addColorStop(0.18, 'rgba(255,255,255,0.85)');
+        grad.addColorStop(0.42, 'rgba(255,255,255,0.36)');
+        grad.addColorStop(0.72, 'rgba(255,255,255,0.08)');
         grad.addColorStop(1, 'rgba(255,255,255,0)');
         ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, 128, 128);
+        ctx.fillRect(0, 0, size, size);
         const texture = new THREE.CanvasTexture(canvas);
         texture.generateMipmaps = true;
         texture.minFilter = THREE.LinearMipmapLinearFilter;
@@ -221,12 +234,52 @@ export class CarManager {
         this.scene.add(this.lightGlows);
     }
 
+    createLicensePlateTexture() {
+        if (typeof document === 'undefined') return null;
+        const w = 256;
+        const h = 128;
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+
+        ctx.fillStyle = '#f2f2ee';
+        ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = '#1f3b73';
+        ctx.lineWidth = 6;
+        ctx.strokeRect(5, 5, w - 10, h - 10);
+
+        ctx.fillStyle = '#c82020';
+        ctx.font = 'italic 700 22px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('California', w / 2, 32);
+
+        ctx.fillStyle = '#18346e';
+        ctx.font = '800 50px monospace';
+        ctx.fillText('8NWT409', w / 2, 92);
+
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.generateMipmaps = true;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        return tex;
+    }
+
     createSharedMaterials() {
-        return {
-            glass: new THREE.MeshStandardMaterial({
+        const glassMat = this.isLowEnd
+            ? new THREE.MeshStandardMaterial({
                 color: 0x182b3a, transparent: true, opacity: 0.68,
                 roughness: 0.08, metalness: 0.35
-            }),
+            })
+            : new THREE.MeshPhysicalMaterial({
+                color: 0x182b3a, transparent: true, opacity: 0.68,
+                roughness: 0.08, metalness: 0.35,
+                clearcoat: 1.0, clearcoatRoughness: 0.05, reflectivity: 0.95
+            });
+        const plateTex = this.createLicensePlateTexture();
+        return {
+            glass: glassMat,
             glassStealth: new THREE.MeshStandardMaterial({
                 color: 0x111118, transparent: true, opacity: 0.55,
                 roughness: 0.05, metalness: 0.9
@@ -237,6 +290,12 @@ export class CarManager {
             rubber: new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.95 }),
             mirror: new THREE.MeshStandardMaterial({ color: 0xaaccdd, roughness: 0.05, metalness: 1.0 }),
             seatBlack: new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.8 }),
+            licensePlate: new THREE.MeshStandardMaterial({
+                color: 0xffffff,
+                map: plateTex,
+                roughness: 0.42,
+                metalness: 0.12
+            }),
             headlightGlow: new THREE.MeshStandardMaterial({
                 color: 0xf5f8ff, emissive: 0xe8f0ff, emissiveIntensity: 2.2
             }),
@@ -455,11 +514,22 @@ export class CarManager {
         const key = `${isStealth ? 's' : 'n'}:${color}:${roughness}:${metalness}`;
         let mat = this._bodyMatCache.get(key);
         if (!mat) {
-            mat = new THREE.MeshStandardMaterial({
-                color: isStealth ? 0x111111 : color,
-                roughness: isStealth ? 0.95 : roughness,
-                metalness: isStealth ? 0.1 : metalness
-            });
+            if (!this.isLowEnd) {
+                mat = new THREE.MeshPhysicalMaterial({
+                    color: isStealth ? 0x111111 : color,
+                    roughness: isStealth ? 0.95 : roughness,
+                    metalness: isStealth ? 0.1 : metalness,
+                    clearcoat: isStealth ? 0.05 : 0.92,
+                    clearcoatRoughness: isStealth ? 0.9 : 0.1,
+                    reflectivity: isStealth ? 0.1 : 0.9
+                });
+            } else {
+                mat = new THREE.MeshStandardMaterial({
+                    color: isStealth ? 0x111111 : color,
+                    roughness: isStealth ? 0.95 : roughness,
+                    metalness: isStealth ? 0.1 : metalness
+                });
+            }
             this._bodyMatCache.set(key, mat);
         }
         return mat;
@@ -531,8 +601,10 @@ export class CarManager {
     // own widths and slopes instead of reading as one tall rectangular slab.
     createLoftGeometry(stations) {
         const ring = [
-            [0, 1], [0.62, 1], [1, 0.90], [1, 0.18], [0.72, 0],
-            [0, 0], [-0.72, 0], [-1, 0.18], [-1, 0.90], [-0.62, 1]
+            [0, 1], [0.35, 1], [0.64, 0.99], [0.86, 0.94], [0.98, 0.85],
+            [1, 0.64], [1, 0.36], [0.96, 0.16], [0.82, 0.04], [0.5, 0],
+            [0, 0], [-0.5, 0], [-0.82, 0.04], [-0.96, 0.16], [-1, 0.36],
+            [-1, 0.64], [-0.98, 0.85], [-0.86, 0.94], [-0.64, 0.99], [-0.35, 1]
         ];
         const ringSize = ring.length;
         const positions = [];
@@ -707,11 +779,14 @@ export class CarManager {
     }
 
     addAeroWheels(group, xOffset, zOffset, radius = 0.34, zPos = 0) {
-        // Rounded tire sidewalls + dark aero covers with five broad spokes.
-        const tireGeo = new THREE.TorusGeometry(radius * 0.78, radius * 0.22, 8, 20);
+        const radialSegs = this.isLowEnd ? 8 : 14;
+        const tubularSegs = this.isLowEnd ? 20 : 28;
+        const hubSegs = this.isLowEnd ? 18 : 24;
+        const capSegs = this.isLowEnd ? 12 : 18;
+        const tireGeo = new THREE.TorusGeometry(radius * 0.78, radius * 0.22, radialSegs, tubularSegs);
         tireGeo.scale(1, 1, 1.5);
-        const hubGeo = new THREE.CylinderGeometry(radius * 0.66, radius * 0.66, 0.24, 18);
-        const capGeo = new THREE.CylinderGeometry(radius * 0.16, radius * 0.16, 0.03, 12);
+        const hubGeo = new THREE.CylinderGeometry(radius * 0.66, radius * 0.66, 0.24, hubSegs);
+        const capGeo = new THREE.CylinderGeometry(radius * 0.16, radius * 0.16, 0.03, capSegs);
         const spokeGeo = new THREE.BoxGeometry(0.035, radius * 0.56, 0.055);
 
         const positions = [
@@ -776,7 +851,13 @@ export class CarManager {
     }
 
     addWheelArchTrims(group, xOffset, zOffset, radius) {
-        const archGeo = new THREE.TorusGeometry(radius + 0.055, 0.028, 6, 18, Math.PI);
+        const archGeo = new THREE.TorusGeometry(
+            radius + 0.055,
+            0.028,
+            this.isLowEnd ? 6 : 8,
+            this.isLowEnd ? 18 : 28,
+            Math.PI
+        );
         for (const side of [-1, 1]) {
             for (const z of [zOffset, -zOffset]) {
                 const arch = new THREE.Mesh(archGeo, this.sharedMaterials.rubber);
@@ -926,7 +1007,7 @@ export class CarManager {
         group.add(diffuser);
         const plate = new THREE.Mesh(
             new THREE.BoxGeometry(0.44, 0.12, 0.03),
-            new THREE.MeshStandardMaterial({ color: 0xe8e8e8, roughness: 0.5 })
+            this.sharedMaterials.licensePlate || new THREE.MeshStandardMaterial({ color: 0xe8e8e8, roughness: 0.5 })
         );
         plate.position.set(0, 0.52, -2.35);
         group.add(plate);

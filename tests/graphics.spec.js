@@ -108,7 +108,7 @@ test.describe('Graphics and flashlight enhancements', () => {
         expect(config.maxIntensity).toBe(60);
         expect(config.hasVolumetricCone).toBe(true);
         expect(config.castsShadow).toBe(true);
-        expect(config.shadowSize).toBe(1024);
+        expect(config.shadowSize).toBe(2048);
     });
 
     test('flashlight intensity lerps smoothly and flicker activates on low battery', async ({ page }) => {
@@ -284,7 +284,10 @@ test.describe('Graphics and flashlight enhancements', () => {
             const camera = new THREE.PerspectiveCamera(75, 1, 0.25, 600);
             const renderer = window.__game ? window.__game.renderer : { capabilities: { getMaxAnisotropy: () => 16 } };
 
-            const levelMgr = new LevelManager(scene, camera, renderer, false);
+            const levelMgr = new LevelManager(scene, camera, renderer, false, {
+                highDetail: true,
+                textureScale: 2
+            });
             const asphalt = levelMgr.createAsphaltTexture();
             const grass = levelMgr.createGrassTexture();
             const rock = levelMgr.createRockTexture();
@@ -318,64 +321,27 @@ test.describe('Graphics and flashlight enhancements', () => {
             };
         });
 
-        expect(texturesInfo.asphaltWidth).toBe(512);
-        expect(texturesInfo.asphaltHeight).toBe(1024);
+        expect(texturesInfo.asphaltWidth).toBe(1024);
+        expect(texturesInfo.asphaltHeight).toBe(2048);
         expect(texturesInfo.asphaltMipmaps).toBe(true);
         expect(texturesInfo.asphaltAnisotropy).toBeGreaterThanOrEqual(1);
 
-        expect(texturesInfo.grassWidth).toBe(512);
-        expect(texturesInfo.grassHeight).toBe(512);
-        expect(texturesInfo.grassMipmaps).toBe(true);
-
-        expect(texturesInfo.rockWidth).toBe(512);
-        expect(texturesInfo.rockHeight).toBe(512);
-        expect(texturesInfo.rockMipmaps).toBe(true);
-
-        expect(texturesInfo.glowWidth).toBe(128);
-        expect(texturesInfo.glowHeight).toBe(128);
-
-        expect(texturesInfo.bumpWidth).toBe(256);
-        expect(texturesInfo.bumpHeight).toBe(256);
-    });
-
-    test('Android high detail doubles procedural ground texture resolution', async ({ page }) => {
-        await page.goto('http://localhost:3000', { waitUntil: 'load' });
-
-        const texturesInfo = await page.evaluate(async () => {
-            const THREE = await import('three');
-            const { LevelManager } = await import('/js/levels.js');
-
-            const scene = new THREE.Scene();
-            const camera = new THREE.PerspectiveCamera(75, 1, 0.25, 600);
-            const renderer = { capabilities: { getMaxAnisotropy: () => 16 } };
-
-            const levelMgr = new LevelManager(scene, camera, renderer, true, {
-                highDetail: true,
-                textureScale: 2
-            });
-            const asphalt = levelMgr.createAsphaltTexture();
-            const grass = levelMgr.createGrassTexture();
-            const rock = levelMgr.createRockTexture();
-
-            return {
-                asphaltWidth: asphalt.image.width,
-                asphaltHeight: asphalt.image.height,
-                grassWidth: grass.image.width,
-                grassHeight: grass.image.height,
-                rockWidth: rock.image.width,
-                rockHeight: rock.image.height
-            };
-        });
-
-        expect(texturesInfo.asphaltWidth).toBe(1024);
-        expect(texturesInfo.asphaltHeight).toBe(2048);
         expect(texturesInfo.grassWidth).toBe(1024);
         expect(texturesInfo.grassHeight).toBe(1024);
+        expect(texturesInfo.grassMipmaps).toBe(true);
+
         expect(texturesInfo.rockWidth).toBe(1024);
         expect(texturesInfo.rockHeight).toBe(1024);
+        expect(texturesInfo.rockMipmaps).toBe(true);
+
+        expect(texturesInfo.glowWidth).toBe(256);
+        expect(texturesInfo.glowHeight).toBe(256);
+
+        expect(texturesInfo.bumpWidth).toBe(512);
+        expect(texturesInfo.bumpHeight).toBe(512);
     });
 
-    test('high quality flashlight shadow resolution and bias settings', async ({ page }) => {
+    test('high quality flashlight shadow resolution, lens beam, and cone alpha', async ({ page }) => {
         await page.goto('http://localhost:3000', { waitUntil: 'load' });
 
         const shadowInfo = await page.evaluate(async () => {
@@ -390,17 +356,108 @@ test.describe('Graphics and flashlight enhancements', () => {
             return {
                 shadowWidth: fl.spotlight.shadow.mapSize.width,
                 shadowHeight: fl.spotlight.shadow.mapSize.height,
+                shadowRadius: fl.spotlight.shadow.radius,
                 shadowBias: fl.spotlight.shadow.bias,
                 shadowNormalBias: fl.spotlight.shadow.normalBias,
-                shadowNear: fl.spotlight.shadow.camera.near
+                shadowNear: fl.spotlight.shadow.camera.near,
+                hasBeamMap: !!fl.spotlight.map,
+                beamWidth: fl.spotlight.map ? fl.spotlight.map.image.width : 0,
+                hasConeAlphaMap: !!(fl.coneMaterial && fl.coneMaterial.alphaMap)
             };
         });
 
-        expect(shadowInfo.shadowWidth).toBe(1024);
-        expect(shadowInfo.shadowHeight).toBe(1024);
+        expect(shadowInfo.shadowWidth).toBe(2048);
+        expect(shadowInfo.shadowHeight).toBe(2048);
+        expect(shadowInfo.shadowRadius).toBeGreaterThanOrEqual(1);
         expect(shadowInfo.shadowBias).toBeLessThan(0);
         expect(shadowInfo.shadowNormalBias).toBeGreaterThan(0);
         expect(shadowInfo.shadowNear).toBe(0.5);
+        expect(shadowInfo.hasBeamMap).toBe(true);
+        expect(shadowInfo.beamWidth).toBe(256);
+        expect(shadowInfo.hasConeAlphaMap).toBe(true);
+    });
+
+    test('terrain PBR materials include normal and roughness maps with anisotropy', async ({ page }) => {
+        await page.goto('http://localhost:3000', { waitUntil: 'load' });
+
+        const pbrInfo = await page.evaluate(async () => {
+            const THREE = await import('three');
+            const { LevelManager } = await import('/js/levels.js');
+
+            const scene = new THREE.Scene();
+            const camera = new THREE.PerspectiveCamera(75, 1, 0.25, 600);
+            const renderer = window.__game ? window.__game.renderer : { capabilities: { getMaxAnisotropy: () => 16 } };
+
+            const levelMgr = new LevelManager(scene, camera, renderer, false, {
+                highDetail: true,
+                textureScale: 2
+            });
+            const asphalt = levelMgr.createAsphaltPBR(1);
+            const grass = levelMgr.createGrassPBR();
+            const rock = levelMgr.createRockPBR();
+            const stopTex = levelMgr.getStopSignTexture();
+            const crossingTex = levelMgr.getNewtCrossingSignTexture();
+
+            return {
+                asphaltNormal: !!asphalt.normalMap,
+                asphaltRoughness: !!asphalt.roughnessMap,
+                asphaltMipmaps: asphalt.normalMap.generateMipmaps,
+                asphaltAnisotropy: asphalt.map.anisotropy,
+                grassNormal: !!grass.normalMap,
+                grassRoughness: !!grass.roughnessMap,
+                rockNormal: !!rock.normalMap,
+                rockRoughness: !!rock.roughnessMap,
+                stopSignSize: stopTex.image.width,
+                crossingSignSize: crossingTex.image.width
+            };
+        });
+
+        expect(pbrInfo.asphaltNormal).toBe(true);
+        expect(pbrInfo.asphaltRoughness).toBe(true);
+        expect(pbrInfo.asphaltMipmaps).toBe(true);
+        expect(pbrInfo.asphaltAnisotropy).toBeGreaterThanOrEqual(1);
+        expect(pbrInfo.grassNormal).toBe(true);
+        expect(pbrInfo.grassRoughness).toBe(true);
+        expect(pbrInfo.rockNormal).toBe(true);
+        expect(pbrInfo.rockRoughness).toBe(true);
+        expect(pbrInfo.stopSignSize).toBeGreaterThanOrEqual(256);
+        expect(pbrInfo.crossingSignSize).toBeGreaterThanOrEqual(256);
+    });
+
+    test('newts and cars use MeshPhysicalMaterial clearcoat and high-res textures on high detail', async ({ page }) => {
+        await page.goto('http://localhost:3000', { waitUntil: 'load' });
+
+        const info = await page.evaluate(async () => {
+            const THREE = await import('three');
+            const { NewtManager } = await import('/js/newts.js');
+            const { CarManager } = await import('/js/cars.js');
+
+            const scene = new THREE.Scene();
+            const newtMgr = new NewtManager(scene, { isPointIlluminated: () => true }, null, false);
+            const newtMesh = newtMgr.createNewtMesh();
+
+            const carMgr = new CarManager(scene, null, { isLowEnd: false });
+            const bodyMat = carMgr.createBodyMaterial(false, 0x3e6ae1);
+            const coneTex = carMgr.createConeTexture();
+
+            return {
+                newtClearcoat: newtMesh.userData.bodyMaterial.clearcoat,
+                newtHasRoughnessMap: !!newtMesh.userData.bodyMaterial.roughnessMap,
+                newtRoughnessWidth: newtMesh.userData.bodyMaterial.roughnessMap.image.width,
+                carClearcoat: bodyMat.clearcoat,
+                carIsPhysical: bodyMat.isMeshPhysicalMaterial,
+                coneWidth: coneTex.image.width,
+                plateHasMap: !!carMgr.sharedMaterials.licensePlate.map
+            };
+        });
+
+        expect(info.newtClearcoat).toBeGreaterThan(0.4);
+        expect(info.newtHasRoughnessMap).toBe(true);
+        expect(info.newtRoughnessWidth).toBe(512);
+        expect(info.carIsPhysical).toBe(true);
+        expect(info.carClearcoat).toBeGreaterThan(0.7);
+        expect(info.coneWidth).toBe(256);
+        expect(info.plateHasMap).toBe(true);
     });
 
     test('Mona Sans font is loaded locally and applied to body and buttons', async ({ page }) => {

@@ -14,7 +14,7 @@ export class LevelManager {
         // highDetail is independent from isMobile: the Android APK keeps touch
         // controls but uses desktop-grade scene detail and shadows.
         this.highDetail = options.highDetail ?? !isMobile;
-        this.textureScale = options.textureScale ?? 1;
+        this.textureScale = options.textureScale ?? (this.highDetail ? 2 : 1);
         this.currentLevel = 1;
 
         this.levelObjects = [];
@@ -52,6 +52,11 @@ export class LevelManager {
 
         // Textures created for the active level (disposed on clear)
         this._levelTextures = [];
+        this._envRenderTarget = null;
+        this._pmremGenerator = null;
+        this._waterNormalMap = null;
+        this._rockPBR = null;
+        this._signTextures = {};
 
         // Scratch objects to avoid per-frame allocations
         this._scratchMatrix = new THREE.Matrix4();
@@ -154,12 +159,25 @@ export class LevelManager {
     
     clearLevel() {
         this.levelObjects.forEach(obj => {
-            if (obj.geometry) obj.geometry.dispose();
-            if (obj.material) {
-                if (Array.isArray(obj.material)) {
-                    obj.material.forEach(m => m.dispose());
-                } else {
-                    obj.material.dispose();
+            if (typeof obj.traverse === 'function') {
+                obj.traverse(child => {
+                    if (child.geometry) child.geometry.dispose();
+                    if (child.material) {
+                        if (Array.isArray(child.material)) {
+                            child.material.forEach(m => m.dispose());
+                        } else {
+                            child.material.dispose();
+                        }
+                    }
+                });
+            } else {
+                if (obj.geometry) obj.geometry.dispose();
+                if (obj.material) {
+                    if (Array.isArray(obj.material)) {
+                        obj.material.forEach(m => m.dispose());
+                    } else {
+                        obj.material.dispose();
+                    }
                 }
             }
             this.scene.remove(obj);
@@ -168,6 +186,17 @@ export class LevelManager {
 
         this._levelTextures.forEach(tex => tex.dispose());
         this._levelTextures = [];
+        this._signTextures = {};
+        this._waterNormalMap = null;
+        this._rockPBR = null;
+
+        if (this._envRenderTarget) {
+            this._envRenderTarget.dispose();
+            this._envRenderTarget = null;
+        }
+        if (this.scene) {
+            this.scene.environment = null;
+        }
         
         if (this.rain) {
             this.scene.remove(this.rain);
@@ -214,6 +243,11 @@ export class LevelManager {
                 ? Math.sin(this.weatherTime * 0.22) * 0.04
                 : Math.sin(this.weatherTime * 0.08) * 0.015;
             this.scene.fog.density = this.targetFogDensity * (1 + variation);
+        }
+
+        if (this._waterNormalMap) {
+            this._waterNormalMap.offset.x = (this.weatherTime * 0.03) % 1;
+            this._waterNormalMap.offset.y = (this.weatherTime * 0.02) % 1;
         }
     }
     
@@ -273,34 +307,129 @@ export class LevelManager {
         return geometry;
     }
 
+    getMaxAnisotropy() {
+        return Math.min(16, this.renderer?.capabilities?.getMaxAnisotropy?.() || 1);
+    }
+
+    configureTexture(texture, repeatX = 1, repeatY = 1, isColor = true) {
+        texture.wrapS = THREE.RepeatWrapping;
+        texture.wrapT = THREE.RepeatWrapping;
+        texture.repeat.set(repeatX, repeatY);
+        texture.generateMipmaps = true;
+        texture.minFilter = THREE.LinearMipmapLinearFilter;
+        texture.magFilter = THREE.LinearFilter;
+        texture.anisotropy = this.getMaxAnisotropy();
+        texture.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+        texture.needsUpdate = true;
+        this._levelTextures.push(texture);
+        return texture;
+    }
+
+    createNormalMapFromHeight(heightField, width, height, strength = 2.0, repeatX = 1, repeatY = 1) {
+        const data = new Uint8Array(width * height * 4);
+        for (let y = 0; y < height; y++) {
+            const ym = (y - 1 + height) % height;
+            const yp = (y + 1) % height;
+            const row = y * width;
+            const rowM = ym * width;
+            const rowP = yp * width;
+            for (let x = 0; x < width; x++) {
+                const xm = (x - 1 + width) % width;
+                const xp = (x + 1) % width;
+                const dx = (heightField[row + xp] - heightField[row + xm]) * strength;
+                const dy = (heightField[rowP + x] - heightField[rowM + x]) * strength;
+                const invLen = 1 / Math.sqrt(dx * dx + dy * dy + 1);
+                const idx = (row + x) * 4;
+                data[idx] = ((-dx * invLen) * 0.5 + 0.5) * 255;
+                data[idx + 1] = ((-dy * invLen) * 0.5 + 0.5) * 255;
+                data[idx + 2] = (invLen * 0.5 + 0.5) * 255;
+                data[idx + 3] = 255;
+            }
+        }
+        const tex = new THREE.DataTexture(data, width, height, THREE.RGBAFormat);
+        return this.configureTexture(tex, repeatX, repeatY, false);
+    }
+
+    createRoughnessMapFromData(values, width, height, repeatX = 1, repeatY = 1) {
+        const data = new Uint8Array(width * height * 4);
+        for (let i = 0; i < width * height; i++) {
+            const v = Math.max(0, Math.min(255, values[i] | 0));
+            const idx = i * 4;
+            data[idx] = v;
+            data[idx + 1] = v;
+            data[idx + 2] = v;
+            data[idx + 3] = 255;
+        }
+        const tex = new THREE.DataTexture(data, width, height, THREE.RGBAFormat);
+        return this.configureTexture(tex, repeatX, repeatY, false);
+    }
+
     // ==================== PROCEDURAL TEXTURES ====================
-    // Asphalt with baked edge lines + center dashes. One canvas tile covers 15m
-    // of road (texture repeats along its length), so paint one dash per tile.
-    createAsphaltTexture(wetness = 0) {
+    createAsphaltPBR(wetness = 0, diffuseOnly = false) {
         const scale = this.textureScale || 1;
+        const w = 512 * scale;
+        const h = 1024 * scale;
         const canvas = document.createElement('canvas');
-        canvas.width = 512 * scale;
-        canvas.height = 1024 * scale;
+        canvas.width = w;
+        canvas.height = h;
         const ctx = canvas.getContext('2d');
-        ctx.scale(scale, scale);
+        const img = ctx.createImageData(w, h);
+        const pixels = img.data;
+        const heightField = diffuseOnly ? null : new Float32Array(w * h);
+        const roughField = diffuseOnly ? null : new Uint8Array(w * h);
 
         const base = wetness > 0 ? 18 : 26;
-        ctx.fillStyle = `rgb(${base},${base},${base + 2})`;
-        ctx.fillRect(0, 0, 512, 1024);
+        for (let y = 0; y < h; y++) {
+            const uRow = y * w;
+            const wy = (y / h) * Math.PI * 2;
+            for (let x = 0; x < w; x++) {
+                const u = x / w;
+                let n = Math.imul(x + 17, 374761393) ^ Math.imul(y + 31, 668265263);
+                n = Math.imul(n ^ (n >>> 13), 1274126177);
+                const fine = ((n ^ (n >>> 16)) & 255) / 255;
 
-        const speckleCount = 5000 * scale * scale;
-        for (let i = 0; i < speckleCount; i++) {
-            const g = base + (Math.random() * 28 - 10);
-            ctx.fillStyle = `rgba(${g | 0},${g | 0},${(g + 3) | 0},${0.35 + Math.random() * 0.4})`;
-            ctx.fillRect(Math.random() * 512, Math.random() * 1024, 1.5, 1.5);
+                const cx = x >> 2;
+                const cy = y >> 2;
+                let cn = Math.imul(cx + 5, 1103515245) ^ Math.imul(cy + 11, 12345);
+                cn = Math.imul(cn ^ (cn >>> 13), 1597334677);
+                const coarse = ((cn ^ (cn >>> 16)) & 255) / 255;
+
+                const tireBand = (
+                    (u > 0.145 && u < 0.24) ||
+                    (u > 0.26 && u < 0.355) ||
+                    (u > 0.645 && u < 0.74) ||
+                    (u > 0.76 && u < 0.855)
+                ) ? 1 : 0;
+
+                const speckle = (fine - 0.5) * 26 + (coarse - 0.5) * 14;
+                const trackShade = tireBand ? -5 : 0;
+                const dampWave = wetness > 0
+                    ? Math.max(0, Math.sin(u * 12 + Math.sin(wy * 2) * 1.4) * Math.cos(wy * 3 + u * 5))
+                    : 0;
+                const g = Math.max(6, Math.min(255, base + speckle + trackShade - dampWave * 5));
+
+                const idx = (uRow + x) * 4;
+                pixels[idx] = g | 0;
+                pixels[idx + 1] = g | 0;
+                pixels[idx + 2] = Math.min(255, (g + 2 + dampWave * 6) | 0);
+                pixels[idx + 3] = 255;
+
+                if (!diffuseOnly) {
+                    const i = uRow + x;
+                    heightField[i] = fine * 0.65 + coarse * 0.35 - tireBand * 0.15;
+                    const baseRough = wetness > 0
+                        ? (205 - dampWave * 145 - tireBand * 25 - fine * 20)
+                        : (230 - tireBand * 30 - (1 - fine) * 25);
+                    roughField[i] = Math.max(25, Math.min(250, baseRough));
+                }
+            }
         }
+        ctx.putImageData(img, 0, 0);
 
-        ctx.fillStyle = 'rgba(0,0,0,0.22)';
-        [[0.155, 0.075], [0.27, 0.075], [0.655, 0.075], [0.77, 0.075]].forEach(([u, w]) => {
-            ctx.fillRect(u * 512, 0, w * 512, 1024);
-        });
+        ctx.save();
+        ctx.scale(scale, scale);
 
-        ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+        ctx.strokeStyle = 'rgba(0,0,0,0.42)';
         ctx.lineWidth = 2;
         for (let i = 0; i < 6; i++) {
             ctx.beginPath();
@@ -315,12 +444,12 @@ export class LevelManager {
 
         const edgeU = (0.5 / 12) * 512;
         const lineW = Math.max(3, (0.15 / 12) * 512);
-        ctx.fillStyle = wetness > 0 ? 'rgba(220,220,215,0.9)' : 'rgba(240,240,235,0.96)';
+        ctx.fillStyle = wetness > 0 ? 'rgba(220,220,215,0.92)' : 'rgba(240,240,235,0.96)';
         ctx.fillRect(edgeU - lineW / 2, 0, lineW, 1024);
         ctx.fillRect(512 - edgeU - lineW / 2, 0, lineW, 1024);
 
         const dashW = Math.max(4, (0.15 / 12) * 512);
-        ctx.fillStyle = wetness > 0 ? 'rgba(210,170,30,0.85)' : 'rgba(255,208,0,0.95)';
+        ctx.fillStyle = wetness > 0 ? 'rgba(210,170,30,0.88)' : 'rgba(255,208,0,0.96)';
         ctx.fillRect(256 - dashW / 2, 0, dashW, 512);
 
         ctx.fillStyle = wetness > 0 ? 'rgba(80,95,110,0.16)' : 'rgba(110,110,105,0.12)';
@@ -338,161 +467,460 @@ export class LevelManager {
             ctx.lineTo(200, y - 4);
             ctx.stroke();
         }
+        ctx.restore();
 
-        const texture = new THREE.CanvasTexture(canvas);
-        texture.wrapS = THREE.RepeatWrapping;
-        texture.wrapT = THREE.RepeatWrapping;
-        texture.repeat.set(1, 20);
-        texture.generateMipmaps = true;
-        texture.minFilter = THREE.LinearMipmapLinearFilter;
-        texture.magFilter = THREE.LinearFilter;
-        texture.anisotropy = Math.min(16, this.renderer.capabilities.getMaxAnisotropy());
-        texture.colorSpace = THREE.SRGBColorSpace;
-        this._levelTextures.push(texture);
-        return texture;
+        const map = this.configureTexture(new THREE.CanvasTexture(canvas), 1, 20, true);
+        if (diffuseOnly) return { map };
+
+        const normalMap = this.createNormalMapFromHeight(heightField, w, h, 2.2, 1, 20);
+        const roughnessMap = this.createRoughnessMapFromData(roughField, w, h, 1, 20);
+        return { map, normalMap, roughnessMap };
     }
 
-    createGrassTexture() {
+    createAsphaltTexture(wetness = 0) {
+        return this.createAsphaltPBR(wetness, true).map;
+    }
+
+    createGrassPBR(diffuseOnly = false) {
         const scale = this.textureScale || 1;
+        const size = 512 * scale;
         const canvas = document.createElement('canvas');
-        canvas.width = 512 * scale;
-        canvas.height = 512 * scale;
+        canvas.width = size;
+        canvas.height = size;
         const ctx = canvas.getContext('2d');
+        const img = ctx.createImageData(size, size);
+        const pixels = img.data;
+        const heightField = diffuseOnly ? null : new Float32Array(size * size);
+        const roughField = diffuseOnly ? null : new Uint8Array(size * size);
+
+        for (let y = 0; y < size; y++) {
+            const row = y * size;
+            for (let x = 0; x < size; x++) {
+                let n = Math.imul(x + 29, 374761393) ^ Math.imul(y + 47, 668265263);
+                n = Math.imul(n ^ (n >>> 13), 1274126177);
+                const fine = ((n ^ (n >>> 16)) & 255) / 255;
+
+                const cx = x >> 3;
+                const cy = y >> 3;
+                let cn = Math.imul(cx + 13, 1103515245) ^ Math.imul(cy + 7, 12345);
+                cn = Math.imul(cn ^ (cn >>> 13), 1597334677);
+                const clump = ((cn ^ (cn >>> 16)) & 255) / 255;
+
+                const idx = (row + x) * 4;
+                pixels[idx] = (8 + fine * 10 + clump * 6) | 0;
+                pixels[idx + 1] = (16 + fine * 16 + clump * 14) | 0;
+                pixels[idx + 2] = (7 + fine * 8 + clump * 5) | 0;
+                pixels[idx + 3] = 255;
+
+                if (!diffuseOnly) {
+                    const i = row + x;
+                    heightField[i] = fine * 0.55 + clump * 0.45;
+                    roughField[i] = (205 + (1 - clump) * 40) | 0;
+                }
+            }
+        }
+        ctx.putImageData(img, 0, 0);
+
+        ctx.save();
         ctx.scale(scale, scale);
 
-        ctx.fillStyle = '#0a160a';
-        ctx.fillRect(0, 0, 512, 512);
-
-        const clumpCount = 1800 * scale * scale;
+        const clumpCount = 1200 * scale;
         for (let i = 0; i < clumpCount; i++) {
-            const g = 14 + Math.random() * 22;
-            ctx.fillStyle = `rgba(${(g * 0.5) | 0},${g | 0},${(g * 0.45) | 0},${0.25 + Math.random() * 0.5})`;
-            const r = 3 + Math.random() * 10;
+            const g = 14 + Math.random() * 24;
+            ctx.fillStyle = `rgba(${(g * 0.5) | 0},${g | 0},${(g * 0.42) | 0},${0.22 + Math.random() * 0.42})`;
+            const r = 2 + Math.random() * 8;
             ctx.beginPath();
             ctx.arc(Math.random() * 512, Math.random() * 512, r, 0, Math.PI * 2);
             ctx.fill();
         }
 
-        ctx.strokeStyle = 'rgba(34,60,30,0.6)';
-        ctx.lineWidth = 1.2;
-        const bladeCount = 1400 * scale * scale;
+        ctx.strokeStyle = 'rgba(42,74,34,0.65)';
+        ctx.lineWidth = 1.1;
+        const bladeCount = 1800 * scale;
         for (let i = 0; i < bladeCount; i++) {
             const x = Math.random() * 512;
             const y = Math.random() * 512;
             ctx.beginPath();
             ctx.moveTo(x, y);
-            ctx.lineTo(x + (Math.random() - 0.5) * 5, y - 3 - Math.random() * 6);
+            ctx.lineTo(x + (Math.random() - 0.5) * 4.5, y - 3 - Math.random() * 6);
             ctx.stroke();
         }
+        ctx.restore();
 
-        const texture = new THREE.CanvasTexture(canvas);
-        texture.wrapS = THREE.RepeatWrapping;
-        texture.wrapT = THREE.RepeatWrapping;
-        texture.repeat.set(8, 30);
-        texture.generateMipmaps = true;
-        texture.minFilter = THREE.LinearMipmapLinearFilter;
-        texture.magFilter = THREE.LinearFilter;
-        texture.anisotropy = Math.min(16, this.renderer.capabilities.getMaxAnisotropy());
-        texture.colorSpace = THREE.SRGBColorSpace;
-        this._levelTextures.push(texture);
-        return texture;
+        const map = this.configureTexture(new THREE.CanvasTexture(canvas), 8, 30, true);
+        if (diffuseOnly) return { map };
+
+        const normalMap = this.createNormalMapFromHeight(heightField, size, size, 2.4, 8, 30);
+        const roughnessMap = this.createRoughnessMapFromData(roughField, size, size, 8, 30);
+        return { map, normalMap, roughnessMap };
+    }
+
+    createGrassTexture() {
+        return this.createGrassPBR(true).map;
+    }
+
+    createRockPBR(diffuseOnly = false) {
+        if (!diffuseOnly && this._rockPBR) return this._rockPBR;
+        const scale = this.textureScale || 1;
+        const size = 512 * scale;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const img = ctx.createImageData(size, size);
+        const pixels = img.data;
+        const heightField = diffuseOnly ? null : new Float32Array(size * size);
+        const roughField = diffuseOnly ? null : new Uint8Array(size * size);
+
+        for (let y = 0; y < size; y++) {
+            const row = y * size;
+            const ny = (y / size) * Math.PI * 2;
+            const strata = Math.sin(ny * 7) * 0.5 + Math.sin(ny * 17 + 1.2) * 0.3;
+            for (let x = 0; x < size; x++) {
+                const nx = (x / size) * Math.PI * 2;
+                let n = Math.imul(x + 41, 374761393) ^ Math.imul(y + 19, 668265263);
+                n = Math.imul(n ^ (n >>> 13), 1274126177);
+                const fine = ((n ^ (n >>> 16)) & 255) / 255;
+
+                const ledge = Math.sin(ny * 5 + Math.sin(nx * 2) * 0.6) * 0.45 + strata * 0.55;
+                const shade = Math.max(22, Math.min(115, 58 + ledge * 22 + (fine - 0.5) * 26));
+                const idx = (row + x) * 4;
+                pixels[idx] = shade | 0;
+                pixels[idx + 1] = (shade * 0.94) | 0;
+                pixels[idx + 2] = (shade * 0.88) | 0;
+                pixels[idx + 3] = 255;
+
+                if (!diffuseOnly) {
+                    const i = row + x;
+                    heightField[i] = 0.5 + ledge * 0.35 + (fine - 0.5) * 0.25;
+                    roughField[i] = Math.max(160, Math.min(252, (220 - ledge * 20 + fine * 20) | 0));
+                }
+            }
+        }
+        ctx.putImageData(img, 0, 0);
+
+        ctx.save();
+        ctx.scale(scale, scale);
+        ctx.strokeStyle = 'rgba(20,18,16,0.55)';
+        ctx.lineWidth = 2;
+        for (let i = 0; i < 14; i++) {
+            ctx.beginPath();
+            let fx = Math.random() * 512;
+            let fy = Math.random() * 512;
+            ctx.moveTo(fx, fy);
+            for (let s = 0; s < 4; s++) {
+                fx += 15 + Math.random() * 35;
+                fy += (Math.random() - 0.5) * 28;
+                ctx.lineTo(fx, fy);
+            }
+            ctx.stroke();
+        }
+        ctx.restore();
+
+        const map = this.configureTexture(new THREE.CanvasTexture(canvas), 12, 2, true);
+        if (diffuseOnly) return { map };
+
+        const normalMap = this.createNormalMapFromHeight(heightField, size, size, 3.0, 12, 2);
+        const roughnessMap = this.createRoughnessMapFromData(roughField, size, size, 12, 2);
+        this._rockPBR = { map, normalMap, roughnessMap };
+        return this._rockPBR;
     }
 
     createRockTexture() {
-        const scale = this.textureScale || 1;
+        return this.createRockPBR(true).map;
+    }
+
+    createBarkPBR() {
+        const size = 512;
         const canvas = document.createElement('canvas');
-        canvas.width = 512 * scale;
-        canvas.height = 512 * scale;
+        canvas.width = size;
+        canvas.height = size;
         const ctx = canvas.getContext('2d');
-        ctx.scale(scale, scale);
+        const img = ctx.createImageData(size, size);
+        const pixels = img.data;
+        const heightField = new Float32Array(size * size);
 
-        ctx.fillStyle = '#3d3a38';
-        ctx.fillRect(0, 0, 512, 512);
+        for (let y = 0; y < size; y++) {
+            const row = y * size;
+            for (let x = 0; x < size; x++) {
+                const u = (x / size) * Math.PI * 2;
+                const v = (y / size) * Math.PI * 2;
+                const ridge = Math.sin(u * 14 + Math.sin(v * 3) * 0.8) * 0.5 + 0.5;
+                let n = Math.imul(x + 7, 374761393) ^ Math.imul(y + 13, 668265263);
+                n = Math.imul(n ^ (n >>> 13), 1274126177);
+                const grain = ((n ^ (n >>> 16)) & 255) / 255;
+                const val = 18 + ridge * 24 + grain * 10;
+                const idx = (row + x) * 4;
+                pixels[idx] = (val * 1.15) | 0;
+                pixels[idx + 1] = (val * 0.82) | 0;
+                pixels[idx + 2] = (val * 0.62) | 0;
+                pixels[idx + 3] = 255;
+                heightField[row + x] = ridge * 0.75 + grain * 0.25;
+            }
+        }
+        ctx.putImageData(img, 0, 0);
 
-        for (let y = 0; y < 512; y += 12 + Math.random() * 25) {
-            const g = 45 + Math.random() * 30;
-            ctx.fillStyle = `rgba(${g | 0},${(g * 0.95) | 0},${(g * 0.88) | 0},0.6)`;
-            ctx.fillRect(0, y, 512, 6 + Math.random() * 14);
+        const map = this.configureTexture(new THREE.CanvasTexture(canvas), 2, 4, true);
+        const normalMap = this.createNormalMapFromHeight(heightField, size, size, 2.8, 2, 4);
+        return { map, normalMap };
+    }
+
+    createFoliagePBR() {
+        const size = 512;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#d4dcd4';
+        ctx.fillRect(0, 0, size, size);
+
+        for (let i = 0; i < 3600; i++) {
+            const x = Math.random() * size;
+            const y = Math.random() * size;
+            const shade = 165 + ((Math.random() * 85) | 0);
+            ctx.strokeStyle = `rgb(${(shade * 0.88) | 0},${shade},${(shade * 0.86) | 0})`;
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.lineTo(x + (Math.random() - 0.5) * 9, y + 5 + Math.random() * 9);
+            ctx.stroke();
         }
 
-        const grainCount = 2400 * scale * scale;
-        for (let i = 0; i < grainCount; i++) {
-            const g = 35 + Math.random() * 45;
-            ctx.fillStyle = `rgba(${g | 0},${g | 0},${g | 0},${0.2 + Math.random() * 0.35})`;
-            ctx.fillRect(Math.random() * 512, Math.random() * 512, 2.5, 3 + Math.random() * 12);
-        }
+        const map = this.configureTexture(new THREE.CanvasTexture(canvas), 2, 2, true);
+        return { map };
+    }
 
-        const texture = new THREE.CanvasTexture(canvas);
-        texture.wrapS = THREE.RepeatWrapping;
-        texture.wrapT = THREE.RepeatWrapping;
-        texture.repeat.set(12, 2);
-        texture.generateMipmaps = true;
-        texture.minFilter = THREE.LinearMipmapLinearFilter;
-        texture.magFilter = THREE.LinearFilter;
-        texture.anisotropy = Math.min(16, this.renderer.capabilities.getMaxAnisotropy());
-        texture.colorSpace = THREE.SRGBColorSpace;
-        this._levelTextures.push(texture);
-        return texture;
+    createWaterNormalMap() {
+        if (this._waterNormalMap) return this._waterNormalMap;
+        const size = 256;
+        const heightField = new Float32Array(size * size);
+        for (let y = 0; y < size; y++) {
+            const v = (y / size) * Math.PI * 2;
+            for (let x = 0; x < size; x++) {
+                const u = (x / size) * Math.PI * 2;
+                const w1 = Math.sin(u * 4 + v * 2);
+                const w2 = Math.cos(u * 7 - v * 5) * 0.55;
+                const w3 = Math.sin(u * 11 + v * 9) * 0.25;
+                heightField[y * size + x] = (w1 + w2 + w3) * 0.35 + 0.5;
+            }
+        }
+        this._waterNormalMap = this.createNormalMapFromHeight(heightField, size, size, 1.8, 6, 12);
+        return this._waterNormalMap;
+    }
+
+    createPuddleAlphaMap() {
+        const size = 256;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const c = size / 2;
+        const grad = ctx.createRadialGradient(c, c, size * 0.12, c, c, c * 0.95);
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.65, '#dcdcdc');
+        grad.addColorStop(0.88, '#555555');
+        grad.addColorStop(1, '#000000');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, size, size);
+        return this.configureTexture(new THREE.CanvasTexture(canvas), 1, 1, false);
+    }
+
+    createStarTexture() {
+        const size = 64;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const c = size / 2;
+        const grad = ctx.createRadialGradient(c, c, 0, c, c, c);
+        grad.addColorStop(0, 'rgba(255,255,255,1)');
+        grad.addColorStop(0.25, 'rgba(240,248,255,0.85)');
+        grad.addColorStop(0.6, 'rgba(180,210,255,0.2)');
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, size, size);
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        this._levelTextures.push(tex);
+        return tex;
     }
 
     // ==================== ROAD SIGNS ====================
+    getStopSignTexture() {
+        if (this._signTextures.stop) return this._signTextures.stop;
+        const size = 512;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const c = size / 2;
+
+        ctx.fillStyle = '#c41212';
+        ctx.fillRect(0, 0, size, size);
+
+        const drawOctagon = (radius, strokeStyle, lineWidth) => {
+            ctx.beginPath();
+            for (let i = 0; i < 8; i++) {
+                const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+                const px = c + Math.cos(a) * radius;
+                const py = c + Math.sin(a) * radius;
+                if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+            }
+            ctx.closePath();
+            ctx.strokeStyle = strokeStyle;
+            ctx.lineWidth = lineWidth;
+            ctx.stroke();
+        };
+
+        drawOctagon(size * 0.45, '#f4f4f0', 18);
+
+        ctx.fillStyle = '#f8f8f5';
+        ctx.font = '900 132px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('STOP', c, c + 6);
+
+        ctx.fillStyle = 'rgba(220,220,220,0.65)';
+        ctx.beginPath();
+        ctx.arc(c, size * 0.16, 6, 0, Math.PI * 2);
+        ctx.arc(c, size * 0.84, 6, 0, Math.PI * 2);
+        ctx.fill();
+
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.generateMipmaps = true;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.anisotropy = this.getMaxAnisotropy();
+        this._levelTextures.push(tex);
+        this._signTextures.stop = tex;
+        return tex;
+    }
+
+    getNewtCrossingSignTexture() {
+        if (this._signTextures.newtCrossing) return this._signTextures.newtCrossing;
+        const size = 512;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const c = size / 2;
+
+        ctx.fillStyle = '#f4b800';
+        ctx.fillRect(0, 0, size, size);
+
+        ctx.strokeStyle = '#141414';
+        ctx.lineWidth = 22;
+        ctx.strokeRect(24, 24, size - 48, size - 48);
+
+        ctx.save();
+        ctx.translate(c, c);
+        ctx.rotate(Math.PI / 4);
+
+        ctx.fillStyle = '#141414';
+        ctx.beginPath();
+        ctx.ellipse(-8, 10, 88, 28, -0.05, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.ellipse(92, 2, 34, 24, -0.1, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(-88, 8);
+        ctx.quadraticCurveTo(-155, -24, -185, 18);
+        ctx.quadraticCurveTo(-145, 36, -82, 26);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = '#141414';
+        ctx.lineWidth = 14;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        const legs = [
+            [42, 24, 62, 58, 76, 62],
+            [42, -6, 56, -38, 70, -42],
+            [-45, 24, -62, 60, -48, 66],
+            [-45, -4, -60, -36, -46, -42]
+        ];
+        for (const [x0, y0, x1, y1, x2, y2] of legs) {
+            ctx.beginPath();
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.stroke();
+        }
+        ctx.restore();
+
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.generateMipmaps = true;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.anisotropy = this.getMaxAnisotropy();
+        this._levelTextures.push(tex);
+        this._signTextures.newtCrossing = tex;
+        return tex;
+    }
+
+    getNewtSubSignTexture() {
+        if (this._signTextures.newtSub) return this._signTextures.newtSub;
+        const w = 512;
+        const h = 160;
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+
+        ctx.fillStyle = '#f4b800';
+        ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = '#141414';
+        ctx.lineWidth = 12;
+        ctx.strokeRect(10, 10, w - 20, h - 20);
+
+        ctx.fillStyle = '#141414';
+        ctx.font = '800 66px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('NEWT XING', w / 2, h / 2 + 4);
+
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.generateMipmaps = true;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.anisotropy = this.getMaxAnisotropy();
+        this._levelTextures.push(tex);
+        this._signTextures.newtSub = tex;
+        return tex;
+    }
+
     createStopSign(x, z, facingAngle = 0) {
         const group = new THREE.Group();
         const pole = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.04, 0.04, 2.2, 8),
+            new THREE.CylinderGeometry(0.04, 0.04, 2.2, this.highDetail ? 12 : 8),
             new THREE.MeshStandardMaterial({ color: 0x888888, metalness: 0.6, roughness: 0.3 })
         );
         pole.position.y = 1.1;
         group.add(pole);
 
-        // Octagonal stop sign
-        const shape = new THREE.Shape();
-        const sides = 8;
-        const radius = 0.35;
-        for (let i = 0; i < sides; i++) {
-            const angle = (i / sides) * Math.PI * 2 - Math.PI / 8;
-            const px = Math.cos(angle) * radius;
-            const py = Math.sin(angle) * radius;
-            if (i === 0) shape.moveTo(px, py); else shape.lineTo(px, py);
-        }
-        shape.closePath();
-        const signGeo = new THREE.ShapeGeometry(shape);
-        const signMat = new THREE.MeshStandardMaterial({ color: 0xcc0000, emissive: 0x330000, emissiveIntensity: 0.3, roughness: 0.5, side: THREE.DoubleSide });
+        const stopTex = this.getStopSignTexture();
+        const signGeo = new THREE.CircleGeometry(0.36, 8, Math.PI / 8);
+        const signMat = new THREE.MeshStandardMaterial({
+            map: stopTex,
+            emissive: 0x440000,
+            emissiveMap: stopTex,
+            emissiveIntensity: 0.25,
+            roughness: 0.42,
+            metalness: 0.12,
+            side: THREE.DoubleSide
+        });
         const sign = new THREE.Mesh(signGeo, signMat);
         sign.position.y = 2.0;
         group.add(sign);
 
-        // White border
-        const innerShape = new THREE.Shape();
-        const ir = 0.28;
-        for (let i = 0; i < sides; i++) {
-            const angle = (i / sides) * Math.PI * 2 - Math.PI / 8;
-            const px = Math.cos(angle) * ir;
-            const py = Math.sin(angle) * ir;
-            if (i === 0) innerShape.moveTo(px, py); else innerShape.lineTo(px, py);
-        }
-        innerShape.closePath();
-        const border = new THREE.Mesh(
-            new THREE.ShapeGeometry(innerShape),
-            new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x222222, emissiveIntensity: 0.2, side: THREE.DoubleSide })
-        );
-        border.position.set(0, 2.0, 0.01);
-        group.add(border);
-
-        // Simplified STOP text bars
-        const tb = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x444444, emissiveIntensity: 0.3 });
-        [[-0.12, 2.03], [-0.12, 1.97], [-0.02, 2.04]].forEach(([x2, y2]) => {
-            const bar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.02, 0.01), tb);
-            bar.position.set(x2, y2, 0.02);
-            group.add(bar);
-        });
-        const vert = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.08, 0.01), tb);
-        vert.position.set(-0.02, 2.0, 0.02);
-        group.add(vert);
-
-        // Reflective strip on pole
         const strip = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.045, 0.045, 0.05, 8),
+            new THREE.CylinderGeometry(0.045, 0.045, 0.05, this.highDetail ? 12 : 8),
             new THREE.MeshStandardMaterial({ color: 0xcccccc, metalness: 0.8, roughness: 0.2 })
         );
         strip.position.y = 0.3;
@@ -507,49 +935,47 @@ export class LevelManager {
     createNewtCrossingSign(x, z, facingAngle = 0) {
         const group = new THREE.Group();
         const pole = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.04, 0.04, 2.2, 8),
+            new THREE.CylinderGeometry(0.04, 0.04, 2.2, this.highDetail ? 12 : 8),
             new THREE.MeshStandardMaterial({ color: 0x888888, metalness: 0.6, roughness: 0.3 })
         );
         pole.position.y = 1.1;
         group.add(pole);
 
-        // Diamond warning sign
-        const signGeo = new THREE.PlaneGeometry(0.6, 0.6);
-        const signMat = new THREE.MeshStandardMaterial({ color: 0xffcc00, emissive: 0x554400, emissiveIntensity: 0.4, roughness: 0.4, side: THREE.DoubleSide });
-        const sign = new THREE.Mesh(signGeo, signMat);
+        const crossingTex = this.getNewtCrossingSignTexture();
+        const sign = new THREE.Mesh(
+            new THREE.PlaneGeometry(0.6, 0.6),
+            new THREE.MeshStandardMaterial({
+                map: crossingTex,
+                emissive: 0x554400,
+                emissiveMap: crossingTex,
+                emissiveIntensity: 0.28,
+                roughness: 0.35,
+                metalness: 0.1,
+                side: THREE.DoubleSide
+            })
+        );
         sign.position.y = 2.0;
         sign.rotation.z = Math.PI / 4;
         group.add(sign);
 
-        // Newt silhouette on sign
-        const newtMat = new THREE.MeshStandardMaterial({ color: 0x111111, side: THREE.DoubleSide });
-        const newtBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.03, 0.12, 4, 6), newtMat);
-        newtBody.rotation.z = Math.PI / 2;
-        newtBody.position.set(0, 2.0, 0.02);
-        group.add(newtBody);
-        const head = new THREE.Mesh(new THREE.SphereGeometry(0.03, 6, 6), newtMat);
-        head.position.set(0.08, 2.0, 0.02);
-        group.add(head);
-        const tail = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.08, 4), newtMat);
-        tail.rotation.z = Math.PI / 2;
-        tail.position.set(-0.1, 2.0, 0.02);
-        group.add(tail);
-        [[0.04, 1.97], [-0.04, 1.97], [0.04, 2.03], [-0.04, 2.03]].forEach(([lx, ly]) => {
-            const leg = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.04, 0.01), newtMat);
-            leg.position.set(lx, ly, 0.02);
-            group.add(leg);
-        });
-
-        // Sub-sign plate
+        const subTex = this.getNewtSubSignTexture();
         const subSign = new THREE.Mesh(
-            new THREE.PlaneGeometry(0.5, 0.15),
-            new THREE.MeshStandardMaterial({ color: 0xffcc00, emissive: 0x332200, emissiveIntensity: 0.3, roughness: 0.4, side: THREE.DoubleSide })
+            new THREE.PlaneGeometry(0.5, 0.16),
+            new THREE.MeshStandardMaterial({
+                map: subTex,
+                emissive: 0x332200,
+                emissiveMap: subTex,
+                emissiveIntensity: 0.22,
+                roughness: 0.38,
+                metalness: 0.1,
+                side: THREE.DoubleSide
+            })
         );
         subSign.position.y = 1.55;
         group.add(subSign);
 
         const strip = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.045, 0.045, 0.05, 8),
+            new THREE.CylinderGeometry(0.045, 0.045, 0.05, this.highDetail ? 12 : 8),
             new THREE.MeshStandardMaterial({ color: 0xcccccc, metalness: 0.8, roughness: 0.2 })
         );
         strip.position.y = 0.3;
@@ -614,12 +1040,18 @@ export class LevelManager {
                 const key = [
                     mat.color.getHex(), mat.emissive ? mat.emissive.getHex() : 0,
                     mat.emissiveIntensity || 0, mat.roughness, mat.metalness,
-                    mat.side, !!mat.transparent, mat.opacity
+                    mat.side, !!mat.transparent, mat.opacity,
+                    mat.map ? mat.map.uuid : '',
+                    mat.emissiveMap ? mat.emissiveMap.uuid : '',
+                    mat.normalMap ? mat.normalMap.uuid : '',
+                    mat.bumpMap ? mat.bumpMap.uuid : '',
+                    mat.roughnessMap ? mat.roughnessMap.uuid : ''
                 ].join('|');
 
                 originalGeometries.add(child.geometry);
                 originalMaterials.add(mat);
-                const geo = child.geometry.clone().applyMatrix4(child.matrixWorld);
+                let geo = child.geometry.clone().applyMatrix4(child.matrixWorld);
+                if (geo.index) geo = geo.toNonIndexed();
                 if (!buckets.has(key)) buckets.set(key, { material: mat, geometries: [] });
                 buckets.get(key).geometries.push(geo);
             });
@@ -651,19 +1083,24 @@ export class LevelManager {
         this.createAlmaBridgeRoadCurve();
         this.precomputeRoadData();
 
-        const roadGeometry = this.createRibbonGeometry(this.roadCurve, roadWidth, 250);
+        const roadGeometry = this.createRibbonGeometry(this.roadCurve, roadWidth, this.highDetail ? 400 : 250);
+        const asphaltPBR = this.createAsphaltPBR(wetness);
+        const usePhysical = this.highDetail || wetness > 0;
         const roadOptions = {
-            map: this.createAsphaltTexture(wetness),
-            roughness: wetness > 0 ? 0.2 : 0.55,
-            metalness: wetness > 0 ? 0.28 : 0.05,
+            map: asphaltPBR.map,
+            normalMap: asphaltPBR.normalMap,
+            normalScale: new THREE.Vector2(0.7, 0.7),
+            roughnessMap: asphaltPBR.roughnessMap,
+            roughness: wetness > 0 ? 0.25 : 0.72,
+            metalness: wetness > 0 ? 0.28 : 0.06,
             side: THREE.DoubleSide
         };
-        if (wetness > 0) {
-            roadOptions.clearcoat = 0.85;
-            roadOptions.clearcoatRoughness = 0.18;
-            roadOptions.reflectivity = 0.75;
+        if (usePhysical) {
+            roadOptions.clearcoat = wetness > 0 ? 0.9 : 0.1;
+            roadOptions.clearcoatRoughness = wetness > 0 ? 0.14 : 0.55;
+            roadOptions.reflectivity = wetness > 0 ? 0.8 : 0.5;
         }
-        const roadMaterial = wetness > 0
+        const roadMaterial = usePhysical
             ? new THREE.MeshPhysicalMaterial(roadOptions)
             : new THREE.MeshStandardMaterial(roadOptions);
 
@@ -819,10 +1256,14 @@ export class LevelManager {
     // ==================== SHARED ENVIRONMENT ====================
     createGrass(color = 0x0a1a0a) {
         const grassGeo = new THREE.PlaneGeometry(80, 300);
+        const grassPBR = this.createGrassPBR();
         const grassMat = new THREE.MeshStandardMaterial({
-            map: this.createGrassTexture(),
+            map: grassPBR.map,
+            normalMap: grassPBR.normalMap,
+            normalScale: new THREE.Vector2(0.6, 0.6),
+            roughnessMap: grassPBR.roughnessMap,
             color: color,
-            roughness: 1.0
+            roughness: 0.98
         });
 
         const leftGrass = new THREE.Mesh(grassGeo, grassMat);
@@ -840,12 +1281,18 @@ export class LevelManager {
         this.levelObjects.push(rightGrass);
     }
 
-    // Two low-cost instanced layers break up the empty right side and give the
-    // fog silhouettes at multiple depths to work against.
     createEnvironmentLayers() {
         const rockCount = this.getScaledCount(22);
-        const rockGeo = new THREE.DodecahedronGeometry(1, this.highDetail ? 1 : 0);
-        const rockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96, metalness: 0.02 });
+        const rockGeo = new THREE.DodecahedronGeometry(1, this.highDetail ? 2 : 0);
+        const rockPBR = this.createRockPBR();
+        const rockMat = new THREE.MeshStandardMaterial({
+            color: 0xffffff,
+            map: rockPBR.map,
+            normalMap: rockPBR.normalMap,
+            normalScale: new THREE.Vector2(0.8, 0.8),
+            roughness: 0.92,
+            metalness: 0.04
+        });
         const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
         rocks.castShadow = this.highDetail;
         rocks.receiveShadow = this.highDetail;
@@ -919,16 +1366,37 @@ export class LevelManager {
 
     createTrees(count, side) {
         count = this.getScaledCount(count);
-        const trunkGeo = new THREE.CylinderGeometry(0.3, 0.5, 1, this.highDetail ? 8 : 6);
-        const trunkMat = new THREE.MeshStandardMaterial({ color: 0x1a1510, roughness: 1 });
+        const trunkGeo = new THREE.CylinderGeometry(0.28, 0.52, 1, this.highDetail ? 12 : 6);
+        const barkPBR = this.highDetail ? this.createBarkPBR() : null;
+        const trunkMat = new THREE.MeshStandardMaterial({
+            color: barkPBR ? 0x6b5848 : 0x1a1510,
+            map: barkPBR ? barkPBR.map : null,
+            normalMap: barkPBR ? barkPBR.normalMap : null,
+            normalScale: new THREE.Vector2(0.9, 0.9),
+            roughness: 0.96
+        });
         const trunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, count);
         trunkMesh.castShadow = this.highDetail;
-        const foliageGeo = new THREE.ConeGeometry(1, 1, this.highDetail ? 10 : 8);
-        const foliageMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 });
+        trunkMesh.receiveShadow = this.highDetail;
+
+        const foliageGeo = new THREE.ConeGeometry(1, 1, this.highDetail ? 14 : 8);
+        const foliagePBR = this.highDetail ? this.createFoliagePBR() : null;
+        const foliageMat = new THREE.MeshStandardMaterial({
+            color: 0xffffff,
+            map: foliagePBR ? foliagePBR.map : null,
+            roughness: 0.94
+        });
         const foliageMesh = new THREE.InstancedMesh(foliageGeo, foliageMat, count);
         foliageMesh.castShadow = this.highDetail;
+        foliageMesh.receiveShadow = this.highDetail;
+        const foliageMidMesh = this.highDetail ? new THREE.InstancedMesh(foliageGeo, foliageMat, count) : null;
+        if (foliageMidMesh) {
+            foliageMidMesh.castShadow = true;
+            foliageMidMesh.receiveShadow = true;
+        }
         const foliageTopMesh = new THREE.InstancedMesh(foliageGeo, foliageMat, count);
         foliageTopMesh.castShadow = this.highDetail;
+        foliageTopMesh.receiveShadow = this.highDetail;
 
         const matrix = new THREE.Matrix4();
         const position = new THREE.Vector3();
@@ -949,23 +1417,31 @@ export class LevelManager {
             matrix.compose(position, quaternion, scale);
             trunkMesh.setMatrixAt(i, matrix);
 
-            // Lower canopy
-            position.set(x, trunkH + height * 0.3, z);
-            scale.set(radius, height * 0.55, radius);
+            position.set(x, trunkH + height * 0.25, z);
+            scale.set(radius, height * 0.5, radius);
             matrix.compose(position, quaternion, scale);
             foliageMesh.setMatrixAt(i, matrix);
 
-            // Upper canopy (narrower, sits above lower cone)
-            position.set(x, trunkH + height * 0.62, z);
-            scale.set(radius * 0.65, height * 0.45, radius * 0.65);
+            if (foliageMidMesh) {
+                position.set(x, trunkH + height * 0.46, z);
+                scale.set(radius * 0.8, height * 0.45, radius * 0.8);
+                matrix.compose(position, quaternion, scale);
+                foliageMidMesh.setMatrixAt(i, matrix);
+            }
+
+            position.set(x, trunkH + height * 0.66, z);
+            scale.set(radius * 0.58, height * 0.42, radius * 0.58);
             matrix.compose(position, quaternion, scale);
             foliageTopMesh.setMatrixAt(i, matrix);
 
-            // Slight per-tree color variance (coastal redwood / douglas fir range)
             const g = 0.55 + Math.random() * 0.7;
             color.setRGB(0.04 * g, 0.10 * g, 0.045 * g);
             foliageMesh.setColorAt(i, color);
-            color.multiplyScalar(1.15);
+            if (foliageMidMesh) {
+                color.multiplyScalar(1.08);
+                foliageMidMesh.setColorAt(i, color);
+            }
+            color.multiplyScalar(1.12);
             foliageTopMesh.setColorAt(i, color);
         }
         trunkMesh.instanceMatrix.needsUpdate = true;
@@ -973,8 +1449,15 @@ export class LevelManager {
         foliageTopMesh.instanceMatrix.needsUpdate = true;
         if (foliageMesh.instanceColor) foliageMesh.instanceColor.needsUpdate = true;
         if (foliageTopMesh.instanceColor) foliageTopMesh.instanceColor.needsUpdate = true;
-        this.scene.add(trunkMesh, foliageMesh, foliageTopMesh);
-        this.levelObjects.push(trunkMesh, foliageMesh, foliageTopMesh);
+        if (foliageMidMesh) {
+            foliageMidMesh.instanceMatrix.needsUpdate = true;
+            if (foliageMidMesh.instanceColor) foliageMidMesh.instanceColor.needsUpdate = true;
+            this.scene.add(trunkMesh, foliageMesh, foliageMidMesh, foliageTopMesh);
+            this.levelObjects.push(trunkMesh, foliageMesh, foliageMidMesh, foliageTopMesh);
+        } else {
+            this.scene.add(trunkMesh, foliageMesh, foliageTopMesh);
+            this.levelObjects.push(trunkMesh, foliageMesh, foliageTopMesh);
+        }
     }
 
     // All ferns rendered as ONE instanced mesh (was ~200 separate meshes).
@@ -1064,10 +1547,9 @@ export class LevelManager {
         for (let i = 0; i < count; i++) {
             const toadGroup = new THREE.Group();
 
-            // Body (olive green / brownish speckled toad body)
-            const bodyMat = new THREE.MeshStandardMaterial({ color: 0x4a5d32, roughness: 0.8, metalness: 0.05 });
+            const bodyMat = new THREE.MeshStandardMaterial({ color: 0x4a5d32, roughness: 0.75, metalness: 0.05 });
             const body = new THREE.Mesh(
-                new THREE.SphereGeometry(0.1, this.highDetail ? 12 : 8, this.highDetail ? 10 : 8),
+                new THREE.SphereGeometry(0.1, this.highDetail ? 16 : 8, this.highDetail ? 12 : 8),
                 bodyMat
             );
             body.scale.set(1.2, 0.8, 1.4);
@@ -1075,9 +1557,8 @@ export class LevelManager {
             body.castShadow = this.highDetail;
             toadGroup.add(body);
 
-            // Head
             const head = new THREE.Mesh(
-                new THREE.SphereGeometry(0.07, this.highDetail ? 12 : 8, this.highDetail ? 10 : 8),
+                new THREE.SphereGeometry(0.07, this.highDetail ? 16 : 8, this.highDetail ? 12 : 8),
                 bodyMat
             );
             head.scale.set(1.0, 0.7, 0.9);
@@ -1085,10 +1566,9 @@ export class LevelManager {
             head.castShadow = this.highDetail;
             toadGroup.add(head);
 
-            // Eyes
             const eyeMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.2 });
             [-0.04, 0.04].forEach(xOff => {
-                const eye = new THREE.Mesh(new THREE.SphereGeometry(0.02, this.highDetail ? 8 : 6, this.highDetail ? 8 : 6), eyeMat);
+                const eye = new THREE.Mesh(new THREE.SphereGeometry(0.02, this.highDetail ? 12 : 6, this.highDetail ? 10 : 6), eyeMat);
                 eye.position.set(xOff, 0.12, 0.14);
                 toadGroup.add(eye);
             });
@@ -1124,11 +1604,146 @@ export class LevelManager {
         }
     }
 
+    createSkyGradientTexture(levelNum) {
+        const size = 512;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const grad = ctx.createLinearGradient(0, 0, 0, size);
+        if (levelNum === 2) {
+            grad.addColorStop(0, '#070410');
+            grad.addColorStop(0.42, '#1d1233');
+            grad.addColorStop(0.55, '#592344');
+            grad.addColorStop(0.68, '#9e3a2c');
+            grad.addColorStop(0.85, '#190b18');
+            grad.addColorStop(1, '#09050c');
+        } else if (levelNum === 3) {
+            grad.addColorStop(0, '#03040a');
+            grad.addColorStop(0.48, '#0b1220');
+            grad.addColorStop(0.65, '#152034');
+            grad.addColorStop(1, '#05070c');
+        } else {
+            grad.addColorStop(0, '#040510');
+            grad.addColorStop(0.45, '#0b1026');
+            grad.addColorStop(0.65, '#141d3c');
+            grad.addColorStop(1, '#060812');
+        }
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, size, size);
+
+        if (levelNum === 1) {
+            const mx = size * 0.65;
+            const my = size * 0.24;
+            const moonGlow = ctx.createRadialGradient(mx, my, 4, mx, my, 70);
+            moonGlow.addColorStop(0, 'rgba(235,244,255,0.95)');
+            moonGlow.addColorStop(0.18, 'rgba(180,205,255,0.45)');
+            moonGlow.addColorStop(1, 'rgba(20,30,60,0)');
+            ctx.fillStyle = moonGlow;
+            ctx.fillRect(mx - 70, my - 70, 140, 140);
+        } else if (levelNum === 3) {
+            for (let i = 0; i < 40; i++) {
+                const cx = Math.random() * size;
+                const cy = size * (0.2 + Math.random() * 0.35);
+                const r = 30 + Math.random() * 60;
+                const cGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, r);
+                cGrad.addColorStop(0, 'rgba(24,36,56,0.4)');
+                cGrad.addColorStop(1, 'rgba(8,12,20,0)');
+                ctx.fillStyle = cGrad;
+                ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+            }
+        }
+
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        this._levelTextures.push(tex);
+        return tex;
+    }
+
+    createNightSkyDome(levelNum) {
+        const skyTex = this.createSkyGradientTexture(levelNum);
+        const dome = new THREE.Mesh(
+            new THREE.SphereGeometry(280, 32, 20),
+            new THREE.MeshBasicMaterial({
+                map: skyTex,
+                side: THREE.BackSide,
+                depthWrite: false,
+                fog: false
+            })
+        );
+        dome.userData.isSkyDome = true;
+        this.scene.add(dome);
+        this.levelObjects.push(dome);
+        return dome;
+    }
+
+    createEnvironmentMap(levelNum) {
+        if (!this.renderer || typeof this.renderer.getContext !== 'function' || !this.renderer.getContext()) {
+            return null;
+        }
+        if (this._envRenderTarget) {
+            this._envRenderTarget.dispose();
+            this._envRenderTarget = null;
+        }
+        if (!this._pmremGenerator) {
+            this._pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+        }
+
+        const w = 128;
+        const h = 64;
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        const grad = ctx.createLinearGradient(0, 0, 0, h);
+        if (levelNum === 2) {
+            grad.addColorStop(0, '#100a24');
+            grad.addColorStop(0.45, '#592344');
+            grad.addColorStop(0.55, '#c25438');
+            grad.addColorStop(0.65, '#1a0e18');
+            grad.addColorStop(1, '#080808');
+        } else if (levelNum === 3) {
+            grad.addColorStop(0, '#0c1626');
+            grad.addColorStop(0.5, '#20324d');
+            grad.addColorStop(0.6, '#0d141f');
+            grad.addColorStop(1, '#05070a');
+        } else {
+            grad.addColorStop(0, '#0c1430');
+            grad.addColorStop(0.48, '#22335c');
+            grad.addColorStop(0.58, '#0b101d');
+            grad.addColorStop(1, '#05070a');
+        }
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+
+        const discX = levelNum === 2 ? w * 0.25 : w * 0.65;
+        const discY = levelNum === 2 ? h * 0.48 : h * 0.25;
+        const discR = levelNum === 2 ? 24 : 16;
+        const discGrad = ctx.createRadialGradient(discX, discY, 1, discX, discY, discR);
+        discGrad.addColorStop(0, levelNum === 2 ? '#ffae7a' : (levelNum === 3 ? '#90a8cc' : '#e4eeff'));
+        discGrad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = discGrad;
+        ctx.fillRect(discX - discR, discY - discR, discR * 2, discR * 2);
+
+        const eqTex = new THREE.CanvasTexture(canvas);
+        eqTex.mapping = THREE.EquirectangularReflectionMapping;
+        eqTex.colorSpace = THREE.SRGBColorSpace;
+
+        this._envRenderTarget = this._pmremGenerator.fromEquirectangular(eqTex);
+        eqTex.dispose();
+
+        this.scene.environment = this._envRenderTarget.texture;
+        this.scene.environmentIntensity = levelNum === 2 ? 0.65 : (levelNum === 3 ? 0.5 : 0.45);
+        return this._envRenderTarget.texture;
+    }
+
     // ==================== LEVEL 1: CLEAR NIGHT ====================
     createLevel1() {
         this.scene.background = new THREE.Color(0x070714);
         this.scene.fog = new THREE.FogExp2(0x070714, this.highDetail ? 0.008 : 0.012);
 
+        this.createEnvironmentMap(1);
+        this.createNightSkyDome(1);
         this.createRoad(0);
         this.createGrass(0x0a1a0a);
         this.createEnvironmentLayers();
@@ -1144,27 +1759,45 @@ export class LevelManager {
         this.scene.add(ambient);
         this.levelObjects.push(ambient);
 
-        // Cool sky glow vs warm ground bounce for subtle color depth
         const hemi = new THREE.HemisphereLight(0x25304d, 0x0c100c, 0.4);
         this.scene.add(hemi);
         this.levelObjects.push(hemi);
     }
 
-    createStars() {
-        const starCount = this.getScaledCount(800);
+    createStars(count = 800, opacity = 0.85, size = 1.15) {
+        const starCount = this.getScaledCount(count);
         const starGeo = new THREE.BufferGeometry();
         const positions = new Float32Array(starCount * 3);
+        const colors = new Float32Array(starCount * 3);
+        const palette = [
+            [0.85, 0.92, 1.0],
+            [1.0, 1.0, 1.0],
+            [1.0, 0.93, 0.78]
+        ];
         for (let i = 0; i < starCount; i++) {
             const theta = Math.random() * Math.PI * 2;
             const phi = Math.random() * Math.PI * 0.4;
-            const r = 200 + Math.random() * 100;
+            const r = 200 + Math.random() * 65;
             positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
             positions[i * 3 + 1] = r * Math.cos(phi);
             positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+            const tint = palette[i % palette.length];
+            const b = 0.65 + Math.random() * 0.35;
+            colors[i * 3] = tint[0] * b;
+            colors[i * 3 + 1] = tint[1] * b;
+            colors[i * 3 + 2] = tint[2] * b;
         }
         starGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        starGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
         const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({
-            color: 0xffffff, size: 0.5, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending
+            map: this.createStarTexture(),
+            vertexColors: true,
+            size,
+            transparent: true,
+            opacity,
+            alphaTest: 0.01,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending
         }));
         this.scene.add(stars);
         this.levelObjects.push(stars);
@@ -1175,6 +1808,8 @@ export class LevelManager {
         this.scene.background = new THREE.Color(0x0d0714);
         this.scene.fog = new THREE.FogExp2(0x160b1b, this.highDetail ? 0.012 : 0.017);
 
+        this.createEnvironmentMap(2);
+        this.createNightSkyDome(2);
         this.createRoad(0);
         this.createGrass(0x0d1a0d);
         this.createEnvironmentLayers();
@@ -1201,48 +1836,31 @@ export class LevelManager {
     }
 
     createDuskSky() {
-        // Painted gradient: ember horizon fading to deep dusk blue
         const canvas = document.createElement('canvas');
-        canvas.width = 2;
-        canvas.height = 256;
+        canvas.width = 4;
+        canvas.height = 512;
         const ctx = canvas.getContext('2d');
-        const grad = ctx.createLinearGradient(0, 256, 0, 0);
+        const grad = ctx.createLinearGradient(0, 512, 0, 0);
         grad.addColorStop(0, '#3a1622');
         grad.addColorStop(0.25, '#66284a');
         grad.addColorStop(0.55, '#2a1a3e');
         grad.addColorStop(1, '#0a0612');
         ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, 2, 256);
+        ctx.fillRect(0, 0, 4, 512);
         const skyTex = new THREE.CanvasTexture(canvas);
         skyTex.colorSpace = THREE.SRGBColorSpace;
         this._levelTextures.push(skyTex);
 
         const horizon = new THREE.Mesh(
             new THREE.PlaneGeometry(400, 60),
-            new THREE.MeshBasicMaterial({ map: skyTex, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, fog: false })
+            new THREE.MeshBasicMaterial({ map: skyTex, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false, fog: false })
         );
         horizon.position.set(-120, 15, 0);
         horizon.rotation.y = Math.PI / 2;
         this.scene.add(horizon);
         this.levelObjects.push(horizon);
 
-        const starCount = this.getScaledCount(300);
-        const starGeo = new THREE.BufferGeometry();
-        const positions = new Float32Array(starCount * 3);
-        for (let i = 0; i < starCount; i++) {
-            const theta = Math.random() * Math.PI * 2;
-            const phi = Math.random() * Math.PI * 0.3;
-            const r = 200 + Math.random() * 100;
-            positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-            positions[i * 3 + 1] = r * Math.cos(phi);
-            positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
-        }
-        starGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-        const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({
-            color: 0xeeddcc, size: 0.4, transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending
-        }));
-        this.scene.add(stars);
-        this.levelObjects.push(stars);
+        this.createStars(300, 0.45, 0.9);
     }
     
     // ==================== LEVEL 3: RAIN & WIND STORM ====================
@@ -1250,6 +1868,8 @@ export class LevelManager {
         this.scene.background = new THREE.Color(0x040409);
         this.scene.fog = new THREE.FogExp2(0x080b12, this.highDetail ? 0.025 : 0.035);
 
+        this.createEnvironmentMap(3);
+        this.createNightSkyDome(3);
         this.createRoad(1);
         this.createGrass(0x0d260d);
         this.createEnvironmentLayers();
@@ -1272,17 +1892,20 @@ export class LevelManager {
     
     createPuddles() {
         const puddleCount = this.getScaledCount(32);
-        const geo = new THREE.CircleGeometry(1, 16);
+        const geo = new THREE.CircleGeometry(1, 32);
         geo.rotateX(-Math.PI / 2);
         const mat = new THREE.MeshPhysicalMaterial({
             color: 0x151b2a,
-            roughness: 0.08,
+            normalMap: this.createWaterNormalMap(),
+            normalScale: new THREE.Vector2(0.35, 0.35),
+            alphaMap: this.createPuddleAlphaMap(),
+            roughness: 0.06,
             metalness: 0.35,
             clearcoat: 1,
-            clearcoatRoughness: 0.08,
-            reflectivity: 0.9,
+            clearcoatRoughness: 0.06,
+            reflectivity: 0.92,
             transparent: true,
-            opacity: 0.72
+            opacity: 0.78
         });
         const mesh = new THREE.InstancedMesh(geo, mat, puddleCount);
 

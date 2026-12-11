@@ -11,7 +11,8 @@ const LOW_PROFILE = Object.freeze({
     antialias: false,
     shadows: false,
     maxPixelRatio: 2,
-    textureScale: 1
+    textureScale: 1,
+    shadowMapSize: 512
 });
 
 function createHighProfile(name, textureScale) {
@@ -21,8 +22,9 @@ function createHighProfile(name, textureScale) {
         highDetail: true,
         antialias: true,
         shadows: true,
-        maxPixelRatio: 2,
-        textureScale
+        maxPixelRatio: 3,
+        textureScale,
+        shadowMapSize: 2048
     };
 }
 
@@ -42,15 +44,13 @@ export function resolveGraphicsProfile({ isMobile = false, userAgent = '', searc
     }
 
     if (override === 'high') {
-        return createHighProfile('high-override', isMobile ? 2 : 1);
+        return createHighProfile('high-override', 2);
     }
 
     if (!isMobile) {
-        return createHighProfile('desktop', 1);
+        return createHighProfile('desktop', 2);
     }
 
-    // Android WebView / APK builds get the maximum preset. Other mobile
-    // browsers keep the conservative preset for battery and GPU headroom.
     if (/Android/i.test(userAgent)) {
         return createHighProfile('android', 2);
     }

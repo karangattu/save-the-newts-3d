@@ -100,7 +100,7 @@ class Game {
         this.renderer.shadowMap.enabled = this.graphicsProfile.shadows;
         this.renderer.shadowMap.type = THREE.PCFShadowMap;
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-        this.renderer.toneMappingExposure = 1.35;
+        this.renderer.toneMappingExposure = 1.4;
         this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
         // Create level manager
@@ -195,20 +195,20 @@ class Game {
         if (this.qualitySampleFrames < 120 || nowMs - this.lastQualityChange < cooldownMs) return;
 
         let changed = false;
-        if (this.frameTimeAverage > 22) {
-            if (this.resolutionScale > 0.65) {
-                this.resolutionScale = Math.max(0.65, this.resolutionScale - 0.125);
+        if (this.frameTimeAverage > 26) {
+            if (this.resolutionScale > 0.75) {
+                this.resolutionScale = Math.max(0.75, this.resolutionScale - 0.125);
                 changed = true;
             } else if (this.qualityLevel > 1) {
                 this.qualityLevel--;
                 changed = true;
             }
-        } else if (this.frameTimeAverage < 17) {
-            if (this.qualityLevel < 3) {
-                this.qualityLevel++;
-                changed = true;
-            } else if (this.resolutionScale < 1) {
+        } else if (this.frameTimeAverage < 18.5) {
+            if (this.resolutionScale < 1) {
                 this.resolutionScale = Math.min(1, this.resolutionScale + 0.125);
+                changed = true;
+            } else if (this.qualityLevel < 3) {
+                this.qualityLevel++;
                 changed = true;
             }
         }
