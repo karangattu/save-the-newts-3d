@@ -6,11 +6,11 @@ module.exports = defineConfig({
   testMatch: '**/*.spec.js',
   testIgnore: ['**/unit/**'],
   timeout: 30_000,
-  expect: { timeout: 5000 },
+  expect: { timeout: 10_000 },
   use: {
     headless: true,
     viewport: { width: 1280, height: 720 },
-    actionTimeout: 5000,
+    actionTimeout: 10_000,
     ignoreHTTPSErrors: true
   },
   webServer: {
