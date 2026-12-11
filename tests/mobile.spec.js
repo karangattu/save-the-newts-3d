@@ -32,9 +32,16 @@ test.describe('Mobile friendliness', () => {
     test('click-to-start says "Click" on desktop', async ({ page }) => {
         await page.setViewportSize({ width: 1280, height: 720 });
         await page.goto(BASE_URL, { waitUntil: 'networkidle' });
+        // #click-to-start-screen is created by UIManager at the start of
+        // game boot, but networkidle only means the module graph finished
+        // downloading — the main thread may not have run boot yet under
+        // CI software-rendering contention, and a one-shot innerHTML()
+        // with the default 5s action timeout races it. Use a retrying
+        // web-first assertion on the element itself (not window.__game:
+        // that is only set after the WebGL renderer is created, which
+        // can fail in headless CI even though this element exists).
         const screen = page.locator('#click-to-start-screen');
-        const html = await screen.innerHTML();
-        expect(html).toContain('Click to Start');
+        await expect(screen).toContainText('Click to Start', { timeout: 15_000 });
     });
 
     test('HUD compact layout in landscape mobile', async ({ page }) => {
