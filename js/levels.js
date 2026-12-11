@@ -181,7 +181,6 @@ export class LevelManager {
         this.mothBodies = null;
         this.mothLeftWings = null;
         this.mothRightWings = null;
-        this._stormWater = null;
         this.windStrength = 0;
     }
 
@@ -562,24 +561,6 @@ export class LevelManager {
         this.levelObjects.push(group);
     }
 
-    createWarningSign(x, z) {
-        const pole = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.05, 0.05, 1.2, 8),
-            new THREE.MeshStandardMaterial({ color: 0x444444 })
-        );
-        pole.position.set(x, 0.6, z);
-        this.scene.add(pole);
-        this.levelObjects.push(pole);
-        const sign = new THREE.Mesh(
-            new THREE.PlaneGeometry(0.6, 0.4),
-            new THREE.MeshStandardMaterial({ color: 0xffcc00, emissive: 0x332200, emissiveIntensity: 0.3 })
-        );
-        sign.position.set(x - 0.01, 1.1, z);
-        sign.rotation.y = Math.PI / 2;
-        this.scene.add(sign);
-        this.levelObjects.push(sign);
-    }
-
     placeRoadSigns() {
         if (!this.roadCurve) return;
         const roadWidth = 12;
@@ -614,11 +595,6 @@ export class LevelManager {
         const ea = Math.atan2(et.x, et.z);
         const sp2 = ep.clone().add(en.clone().multiplyScalar(-roadWidth / 2 - 1.5));
         this.createStopSign(sp2.x, sp2.z, ea + Math.PI);
-
-        // Cliff warning signs
-        for (let z = -120; z <= 120; z += 40) {
-            this.createWarningSign(20, z);
-        }
 
         this.mergeStaticObjects(this.levelObjects.splice(signStart));
     }
@@ -708,7 +684,7 @@ export class LevelManager {
             minZ: -roadLength / 2 + 10,
             maxZ: roadLength / 2 - 10
         };
-        this.dangerZones = { forest: -12, cliff: 14 };
+        this.dangerZones = { bear: -12, mountainLion: 14 };
     }
 
     // A few shared, low-poly roadside props provide scale and navigation cues.
@@ -780,7 +756,7 @@ export class LevelManager {
         this.levelObjects.push(mesh);
     }
 
-    // White delineator posts with amber reflectors along the cliff edge — the
+    // White delineator posts with amber reflectors along the road edge — a
     // classic mountain-road cue, and a strong depth cue at night.
     createDelineatorPosts(roadWidth) {
         const spacing = 0.04; // ~12m
@@ -841,28 +817,6 @@ export class LevelManager {
     }
     
     // ==================== SHARED ENVIRONMENT ====================
-    createCliff() {
-        const cliffLength = 300;
-        const cliffFace = new THREE.Mesh(
-            new THREE.PlaneGeometry(cliffLength, 30),
-            new THREE.MeshStandardMaterial({ map: this.createRockTexture(), roughness: 1.0 })
-        );
-        cliffFace.rotation.y = -Math.PI / 2;
-        cliffFace.position.set(28, -15, 0);
-        cliffFace.receiveShadow = this.highDetail;
-        this.scene.add(cliffFace);
-        this.levelObjects.push(cliffFace);
-
-        const water = new THREE.Mesh(
-            new THREE.PlaneGeometry(100, 300),
-            new THREE.MeshStandardMaterial({ color: 0x1a3d5c, roughness: 0.1, metalness: 0.3, transparent: true, opacity: 0.9 })
-        );
-        water.rotation.x = -Math.PI / 2;
-        water.position.set(80, -28, 0);
-        this.scene.add(water);
-        this.levelObjects.push(water);
-    }
-
     createGrass(color = 0x0a1a0a) {
         const grassGeo = new THREE.PlaneGeometry(80, 300);
         const grassMat = new THREE.MeshStandardMaterial({
@@ -886,7 +840,7 @@ export class LevelManager {
         this.levelObjects.push(rightGrass);
     }
 
-    // Two low-cost instanced layers break up the empty cliff side and give the
+    // Two low-cost instanced layers break up the empty right side and give the
     // fog silhouettes at multiple depths to work against.
     createEnvironmentLayers() {
         const rockCount = this.getScaledCount(22);
@@ -1177,7 +1131,6 @@ export class LevelManager {
 
         this.createRoad(0);
         this.createGrass(0x0a1a0a);
-        this.createCliff();
         this.createEnvironmentLayers();
         this.createTrees(100, -1);
         this.createUnderbrush(50);
@@ -1224,7 +1177,6 @@ export class LevelManager {
 
         this.createRoad(0);
         this.createGrass(0x0d1a0d);
-        this.createCliff();
         this.createEnvironmentLayers();
         this.createTrees(120, -1);
         this.createUnderbrush(60);
@@ -1300,7 +1252,6 @@ export class LevelManager {
 
         this.createRoad(1);
         this.createGrass(0x0d260d);
-        this.createCliff();
         this.createEnvironmentLayers();
         this.createTrees(180, -1);
         this.createUnderbrush(40);
@@ -1308,7 +1259,6 @@ export class LevelManager {
         this.createPuddles();
         this.createRain();
         this.createMoonlight(0.12);
-        this.createStormReservoir();
 
         const ambient = new THREE.AmbientLight(0x111122, 0.3);
         this.scene.add(ambient);
@@ -1318,19 +1268,6 @@ export class LevelManager {
         this.scene.add(hemi);
         this.levelObjects.push(hemi);
         this.windStrength = 1.0;
-    }
-
-    createStormReservoir() {
-        const water = new THREE.Mesh(
-            new THREE.PlaneGeometry(120, 300, 20, 20),
-            new THREE.MeshStandardMaterial({ color: 0x0a2a4c, roughness: 0.05, metalness: 0.5, transparent: true, opacity: 0.9 })
-        );
-        water.rotation.x = -Math.PI / 2;
-        water.position.set(80, -28, 0);
-        water.userData.isWater = true;
-        this.scene.add(water);
-        this.levelObjects.push(water);
-        this._stormWater = water;
     }
     
     createPuddles() {
@@ -1446,16 +1383,6 @@ export class LevelManager {
             }
         }
         this.rainGeometry.attributes.position.needsUpdate = true;
-
-        // Choppy storm water (cache the mesh reference at level build time)
-        if (this._stormWater) {
-            const wp = this._stormWater.geometry.attributes.position.array;
-            const wt = this.windTime * 2;
-            for (let i = 0; i < wp.length / 3; i++) {
-                wp[i * 3 + 2] = Math.sin(wt + i * 0.3) * 0.3;
-            }
-            this._stormWater.geometry.attributes.position.needsUpdate = true;
-        }
     }
     
     createSplashParticle(x, z) {

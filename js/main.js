@@ -515,19 +515,16 @@ class Game {
         if (reason === 'car' || reason === 'stealth-car') {
             this.audioManager.playCarHitSound();
         }
-        // Falling and predator sounds already played before gameOver is called
-        if (reason !== 'cliff' && reason !== 'mountain-lion' && reason !== 'bear' && reason !== 'trench') {
+        // Predator sounds already played before gameOver is called
+        if (reason !== 'mountain-lion' && reason !== 'bear' && reason !== 'trench') {
             this.audioManager.playGameOverSound();
         }
 
         // Unlock pointer
         this.player.unlock();
 
-        // Reset camera rotation if fell
+        // Reset camera rotation
         this.camera.rotation.z = 0;
-
-        // Clear falling darkness
-        this.ui.setFallingDarkness(0);
 
         // Calculate final score
         const finalScore = this.totalScore + this.levelScore;
@@ -690,19 +687,18 @@ class Game {
         const toPlayer = this._tmpToPlayer.subVectors(playerPos, roadData.point);
         const lateralDist = toPlayer.dot(roadData.normal);
 
-        // Check cliff (right side relative to road center)
-        if (lateralDist > dangerZones.cliff + 4) {
-            return { inDanger: true, type: 'cliff' };
+        // Check mountain lion territory (right side relative to road center)
+        if (lateralDist > dangerZones.mountainLion + 4) {
+            return { inDanger: true, type: 'predator', predator: 'mountain lion' };
         }
 
-        // Check forest (left side relative to road center)
-        if (lateralDist < dangerZones.forest) {
-            const depth = Math.abs(lateralDist - dangerZones.forest);
+        // Check bear territory (left side relative to road center)
+        if (lateralDist < dangerZones.bear) {
+            const depth = Math.abs(lateralDist - dangerZones.bear);
             const attackChance = Math.min(0.02 + (depth * 0.01), 0.15);
 
             if (Math.random() < attackChance) {
-                const predator = Math.random() < 0.5 ? 'mountain lion' : 'bear';
-                return { inDanger: true, type: 'predator', predator };
+                return { inDanger: true, type: 'predator', predator: 'bear' };
             }
         }
 
@@ -710,15 +706,7 @@ class Game {
     }
 
     async handleDangerZone(dangerInfo) {
-        if (dangerInfo.type === 'cliff') {
-            this.state = 'falling';
-            this.animateCliffApproach(() => {
-                this.audioManager.playFallingSound();
-                this.animateFalling(() => {
-                    this.gameOver('cliff');
-                });
-            });
-        } else if (dangerInfo.type === 'predator') {
+        if (dangerInfo.type === 'predator') {
             this.state = 'attacked';
             this.player.unlock();
             const predator = dangerInfo.predator || 'mountain lion';
@@ -745,60 +733,6 @@ class Game {
                 }, 500);
             });
         }
-    }
-
-    animateCliffApproach(callback) {
-        this.player.unlock();
-
-        const startPos = this.player.getPosition().clone();
-        const edgeX = this.levelManager.dangerZones.cliff + 5;
-        const duration = 800;
-        const startTime = performance.now();
-
-        const approach = () => {
-            const elapsed = performance.now() - startTime;
-            const progress = Math.min(elapsed / duration, 1);
-
-            const easeProgress = progress * (2 - progress);
-            this.camera.position.x = startPos.x + (edgeX - startPos.x) * easeProgress;
-            this.camera.position.y = startPos.y + Math.sin(elapsed * 0.02) * 0.1;
-            this.camera.rotation.z = Math.sin(elapsed * 0.015) * 0.05;
-
-            if (progress < 1) {
-                requestAnimationFrame(approach);
-            } else {
-                this.camera.rotation.x = 0.5;
-                setTimeout(callback, 300);
-            }
-        };
-
-        requestAnimationFrame(approach);
-    }
-
-    animateFalling(callback) {
-        this.player.unlock();
-
-        const startY = this.player.getPosition().y;
-        const fallDuration = 2000;
-        const startTime = performance.now();
-
-        const fall = () => {
-            const elapsed = performance.now() - startTime;
-            const progress = Math.min(elapsed / fallDuration, 1);
-
-            const fallDistance = progress * progress * 30;
-            this.camera.position.y = startY - fallDistance;
-            this.camera.rotation.z = progress * Math.PI * 0.5;
-            this.ui.setFallingDarkness(progress);
-
-            if (progress < 1) {
-                requestAnimationFrame(fall);
-            } else {
-                callback();
-            }
-        };
-
-        requestAnimationFrame(fall);
     }
 
     updateCarEngineSounds() {

@@ -423,9 +423,6 @@ export class UIManager {
         } else if (reason === 'stealth-car') {
             this.gameoverTitle.innerHTML = '<i class="fas fa-ghost"></i> Stealth Vehicle!';
             this.gameoverReason.textContent = 'A silent vehicle came out of nowhere!';
-        } else if (reason === 'cliff') {
-            this.gameoverTitle.innerHTML = '<i class="fas fa-water"></i> Fell Off Cliff!';
-            this.gameoverReason.textContent = 'You fell off the cliff into the reservoir below.';
         } else if (reason === 'mountain-lion') {
             this.gameoverTitle.innerHTML = '<i class="fas fa-paw"></i> Mountain Lion Attack!';
             this.gameoverReason.textContent = 'A mountain lion ambushed you in the dark forest.';
@@ -536,23 +533,6 @@ export class UIManager {
                 overlay.parentNode.removeChild(overlay);
             }
         }, 1500);
-    }
-
-    setFallingDarkness(progress) {
-        // Create or get falling overlay
-        let overlay = document.getElementById('falling-overlay');
-        if (!overlay) {
-            overlay = document.createElement('div');
-            overlay.id = 'falling-overlay';
-            document.body.appendChild(overlay);
-        }
-
-        overlay.style.opacity = progress;
-
-        // Remove when done
-        if (progress <= 0) {
-            overlay.style.opacity = '0';
-        }
     }
 
     // Leaderboard methods

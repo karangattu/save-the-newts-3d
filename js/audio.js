@@ -758,61 +758,6 @@ export class AudioManager {
         noise.start(now);
     }
     
-    playFallingSound() {
-        if (!this.isInitialized) return;
-        const now = this.audioContext.currentTime;
-        
-        const osc = this.audioContext.createOscillator();
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(360, now);
-        osc.frequency.exponentialRampToValueAtTime(45, now + 1.9);
-        
-        const filter = this.audioContext.createBiquadFilter();
-        filter.type = 'lowpass';
-        filter.frequency.setValueAtTime(1800, now);
-        filter.frequency.exponentialRampToValueAtTime(180, now + 1.9);
-        
-        const gain = this.audioContext.createGain();
-        gain.gain.setValueAtTime(0.001, now);
-        gain.gain.linearRampToValueAtTime(0.32, now + 0.2);
-        gain.gain.linearRampToValueAtTime(0.38, now + 1.4);
-        gain.gain.linearRampToValueAtTime(0.001, now + 1.95);
-        
-        osc.connect(filter);
-        filter.connect(gain);
-        gain.connect(this.masterGain);
-        
-        osc.start(now);
-        osc.stop(now + 2.0);
-        
-        setTimeout(() => this.playSplashSound(), 1750);
-    }
-    
-    playSplashSound() {
-        if (!this.isInitialized) return;
-        const now = this.audioContext.currentTime;
-        const buffer = this.getNoiseBuffer(0.8);
-        if (!buffer) return;
-
-        const noise = this.audioContext.createBufferSource();
-        noise.buffer = buffer;
-
-        const filter = this.audioContext.createBiquadFilter();
-        filter.type = 'lowpass';
-        filter.frequency.setValueAtTime(900, now);
-        filter.frequency.exponentialRampToValueAtTime(200, now + 0.7);
-
-        const gain = this.audioContext.createGain();
-        gain.gain.setValueAtTime(0.48, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.75);
-
-        noise.connect(filter);
-        filter.connect(gain);
-        gain.connect(this.masterGain);
-
-        noise.start(now);
-    }
-    
     playPredatorAttackSound(predatorType) {
         if (!this.isInitialized) return;
         const now = this.audioContext.currentTime;
