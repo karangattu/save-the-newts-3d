@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test';
 test.use({ launchOptions: { args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } });
 
 test('active game scene generates IBL environment and sky dome across all 3 levels without errors', async ({ page }) => {
-    test.setTimeout(60_000);
+    test.slow(); // Build and render all three levels with software WebGL.
     const errors = [];
     page.on('pageerror', err => errors.push(err.message));
     page.on('console', msg => {

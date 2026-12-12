@@ -18,7 +18,8 @@ module.exports = defineConfig({
     port: 3000,
     reuseExistingServer: true
   },
-  workers: process.env.CI ? 4 : undefined,
+  // Concurrent SwiftShader sessions compete for the runner's CPU.
+  workers: process.env.CI ? 1 : undefined,
   projects: [
     { name: 'chromium', use: { browserName: 'chromium' } }
   ]
