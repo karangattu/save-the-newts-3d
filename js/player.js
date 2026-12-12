@@ -6,6 +6,36 @@ const _forward = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
 
+// Track the finger that began each gesture, even when another thumb is
+// moving on the other control or the browser reorders its touch list.
+function bindTouchControl(element, start, move, end) {
+    let activeId = null;
+    element.addEventListener('touchstart', event => {
+        event.preventDefault();
+        if (activeId !== null) return;
+        const touch = event.changedTouches[0];
+        activeId = touch.identifier;
+        start(touch);
+    }, { passive: false });
+
+    const handleChange = event => {
+        for (const touch of event.changedTouches) {
+            if (touch.identifier !== activeId) continue;
+            if (event.type === 'touchmove') {
+                event.preventDefault();
+                move(touch);
+            } else {
+                activeId = null;
+                end();
+            }
+            break;
+        }
+    };
+    element.addEventListener('touchmove', handleChange, { passive: false });
+    element.addEventListener('touchend', handleChange);
+    element.addEventListener('touchcancel', handleChange);
+}
+
 export class Player {
     constructor(camera, scene, roadBounds, isMobile = false) {
         this.camera = camera;
@@ -126,13 +156,10 @@ export class Player {
         const joystickKnob = document.getElementById('joystick-knob');
 
         if (joystick && joystickKnob) {
-            let joystickActive = false;
             let joystickCenter = { x: 0, y: 0 };
             const maxDistance = 35;
 
-            const handleJoystickStart = (e) => {
-                e.preventDefault();
-                joystickActive = true;
+            const handleJoystickStart = () => {
                 const rect = joystick.getBoundingClientRect();
                 joystickCenter = {
                     x: rect.left + rect.width / 2,
@@ -140,11 +167,7 @@ export class Player {
                 };
             };
 
-            const handleJoystickMove = (e) => {
-                if (!joystickActive) return;
-                e.preventDefault();
-
-                const touch = e.touches ? e.touches[0] : e;
+            const handleJoystickMove = touch => {
                 const dx = touch.clientX - joystickCenter.x;
                 const dy = touch.clientY - joystickCenter.y;
 
@@ -162,15 +185,11 @@ export class Player {
             };
 
             const handleJoystickEnd = () => {
-                joystickActive = false;
                 joystickKnob.style.transform = 'translate(0, 0)';
                 this.joystickInput = { x: 0, y: 0 };
             };
 
-            joystick.addEventListener('touchstart', handleJoystickStart, { passive: false });
-            joystick.addEventListener('touchmove', handleJoystickMove, { passive: false });
-            joystick.addEventListener('touchend', handleJoystickEnd);
-            joystick.addEventListener('touchcancel', handleJoystickEnd);
+            bindTouchControl(joystick, handleJoystickStart, handleJoystickMove, handleJoystickEnd);
         }
 
         // Look area (right side of screen)
@@ -178,20 +197,11 @@ export class Player {
         if (lookArea) {
             let lastTouch = null;
 
-            lookArea.addEventListener('touchstart', (e) => {
-                e.preventDefault();
-                if (e.touches.length > 0) {
-                    lastTouch = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-                }
-            }, { passive: false });
-
-            lookArea.addEventListener('touchmove', (e) => {
-                e.preventDefault();
-                if (!lastTouch || e.touches.length === 0) return;
-
-                const touch = e.touches[0];
-                const dx = touch.clientX - lastTouch.x;
-                const dy = touch.clientY - lastTouch.y;
+            bindTouchControl(lookArea, touch => {
+                lastTouch = touch;
+            }, touch => {
+                const dx = touch.clientX - lastTouch.clientX;
+                const dy = touch.clientY - lastTouch.clientY;
 
                 // Update camera rotation
                 this.euler.setFromQuaternion(this.camera.quaternion, 'YXZ');
@@ -205,10 +215,8 @@ export class Player {
 
                 this.camera.quaternion.setFromEuler(this.euler);
 
-                lastTouch = { x: touch.clientX, y: touch.clientY };
-            }, { passive: false });
-
-            lookArea.addEventListener('touchend', () => {
+                lastTouch = touch;
+            }, () => {
                 lastTouch = null;
             });
         }

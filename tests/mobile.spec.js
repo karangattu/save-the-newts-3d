@@ -74,3 +74,36 @@ test.describe('Mobile friendliness', () => {
         expect(box.height).toBeGreaterThanOrEqual(34);
     });
 });
+
+test.describe('Two-thumb controls', () => {
+    test.use({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true });
+
+    for (const first of ['joystick', 'look']) {
+        test(`can move and turn together when touching ${first} first`, async ({ page }) => {
+            await page.evaluate(async () => {
+                const THREE = await import('three');
+                const { Player } = await import('/js/player.js');
+                document.querySelector('#start-screen').classList.add('hidden');
+                document.querySelector('#mobile-controls').classList.remove('hidden');
+                window.player = new Player(new THREE.PerspectiveCamera(), new THREE.Scene(), {}, true);
+            });
+
+            const session = await page.context().newCDPSession(page);
+            const send = (type, touchPoints) => session.send('Input.dispatchTouchEvent', { type, touchPoints });
+            const box = await page.locator('#joystick').boundingBox();
+            const stick = { id: 1, x: box.x + box.width / 2, y: box.y + box.height / 2 };
+            const look = { id: 2, x: 580, y: 140 };
+            const fingers = first === 'joystick' ? [stick, look] : [look, stick];
+            await send('touchStart', [fingers[0]]);
+            await send('touchStart', fingers);
+            stick.y -= 32;
+            await send('touchMove', fingers);
+            look.x += 90;
+            await send('touchMove', fingers);
+            await expect.poll(() => page.evaluate(() => window.player.joystickInput.y)).toBeGreaterThan(0.8);
+            await expect.poll(() => page.evaluate(() => window.player.camera.rotation.y)).toBeCloseTo(-0.27);
+            await send('touchCancel', []);
+            await expect.poll(() => page.evaluate(() => window.player.joystickInput)).toEqual({ x: 0, y: 0 });
+        });
+    }
+});
