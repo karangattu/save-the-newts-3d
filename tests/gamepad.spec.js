@@ -1,9 +1,7 @@
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./component-test');
 
 test.describe('Gamepad controller support', () => {
     test('Player class initializes gamepad state', async ({ page }) => {
-        await page.goto('http://localhost:3000', { waitUntil: 'load' });
-
         const result = await page.evaluate(async () => {
             const THREE = await import('three');
             const { Player } = await import('/js/player.js');
@@ -33,8 +31,6 @@ test.describe('Gamepad controller support', () => {
     });
 
     test('Player update works without gamepad connected', async ({ page }) => {
-        await page.goto('http://localhost:3000', { waitUntil: 'load' });
-
         const result = await page.evaluate(async () => {
             const THREE = await import('three');
             const { Player } = await import('/js/player.js');
@@ -61,8 +57,6 @@ test.describe('Gamepad controller support', () => {
     });
 
     test('Right thumbstick (axes 2,3) drives movement direction', async ({ page }) => {
-        await page.goto('http://localhost:3000', { waitUntil: 'load' });
-
         const result = await page.evaluate(async () => {
             const THREE = await import('three');
             const { Player } = await import('/js/player.js');
@@ -97,8 +91,6 @@ test.describe('Gamepad controller support', () => {
     });
 
     test('Left thumbstick (axes 0,1) drives camera look rotation', async ({ page }) => {
-        await page.goto('http://localhost:3000', { waitUntil: 'load' });
-
         const result = await page.evaluate(async () => {
             const THREE = await import('three');
             const { Player } = await import('/js/player.js');
@@ -139,8 +131,6 @@ test.describe('Gamepad controller support', () => {
     });
 
     test('Camera orientation order is YXZ and never goes upside down during 180 degree rotation or extreme pitch', async ({ page }) => {
-        await page.goto('http://localhost:3000', { waitUntil: 'load' });
-
         const result = await page.evaluate(async () => {
             const THREE = await import('three');
             const { Player } = await import('/js/player.js');

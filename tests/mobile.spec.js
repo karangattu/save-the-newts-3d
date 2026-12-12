@@ -1,11 +1,11 @@
-import { test, expect } from '@playwright/test';
-
-const BASE_URL = 'http://localhost:3000';
+import { test, expect } from './component-test';
 
 test.describe('Mobile friendliness', () => {
     test.beforeEach(async ({ page }) => {
-        await page.goto(BASE_URL, { waitUntil: 'load' });
-        await page.locator('#click-to-start-screen').waitFor({ state: 'attached', timeout: 30_000 });
+        await page.evaluate(async () => {
+            const { UIManager } = await import('/js/ui.js');
+            new UIManager().showStartScreen();
+        });
     });
 
     test('rotate-hint element exists in the DOM', async ({ page }) => {
@@ -37,9 +37,8 @@ test.describe('Mobile friendliness', () => {
 
     test('click-to-start says "Click" on desktop', async ({ page }) => {
         await page.setViewportSize({ width: 1280, height: 720 });
-        await page.goto(BASE_URL, { waitUntil: 'networkidle' });
         const screen = page.locator('#click-to-start-screen');
-        await expect(screen).toContainText('Click to Start', { timeout: 30_000 });
+        await expect(screen).toContainText('Click to Start');
     });
 
     test('HUD compact layout in landscape mobile', async ({ page }) => {

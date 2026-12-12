@@ -1,11 +1,7 @@
-import { test, expect } from '@playwright/test';
-
-const BASE_URL = 'http://localhost:3000';
+import { test, expect } from './component-test';
 
 test.describe('Newt animation and movement', () => {
     test('newts cross from one side to the other side of the road', async ({ page }) => {
-        await page.goto(BASE_URL, { waitUntil: 'networkidle' });
-
         const result = await page.evaluate(async () => {
             const { NewtManager } = await import('./js/newts.js');
             const THREE = await import('three');
@@ -28,8 +24,6 @@ test.describe('Newt animation and movement', () => {
     });
 
     test('newt mesh has tail reference in userData', async ({ page }) => {
-        await page.goto(BASE_URL, { waitUntil: 'networkidle' });
-
         const hasTail = await page.evaluate(async () => {
             const { NewtManager } = await import('./js/newts.js');
             const THREE = await import('three');
@@ -46,8 +40,6 @@ test.describe('Newt animation and movement', () => {
     });
 
     test('leg animation applies X rotation during movement', async ({ page }) => {
-        await page.goto(BASE_URL, { waitUntil: 'networkidle' });
-
         const result = await page.evaluate(async () => {
             const { NewtManager } = await import('./js/newts.js');
             const THREE = await import('three');

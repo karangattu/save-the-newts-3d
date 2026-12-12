@@ -1,6 +1,8 @@
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./component-test');
 const fs = require('fs/promises');
 const path = require('path');
+
+test.use({ launchOptions: { args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } });
 
 test.describe('Graphics and flashlight enhancements', () => {
     test('renderer uses ACES tone mapping and sRGB output', async () => {
@@ -26,8 +28,6 @@ test.describe('Graphics and flashlight enhancements', () => {
     });
 
     test('flashlight creates spotlight and outer glow', async ({ page }) => {
-        await page.goto('http://localhost:3000', { waitUntil: 'load' });
-
         const flashlightConfig = await page.evaluate(async () => {
             const THREE = await import('three');
             const { Flashlight } = await import('/js/flashlight.js');
@@ -60,8 +60,6 @@ test.describe('Graphics and flashlight enhancements', () => {
     });
 
     test('flashlight volumetric cone is skipped on mobile', async ({ page }) => {
-        await page.goto('http://localhost:3000', { waitUntil: 'load' });
-
         const mobileConfig = await page.evaluate(async () => {
             const THREE = await import('three');
             const { Flashlight } = await import('/js/flashlight.js');
@@ -84,8 +82,6 @@ test.describe('Graphics and flashlight enhancements', () => {
     });
 
     test('high detail mobile enables shadows, cone, and full flashlight range', async ({ page }) => {
-        await page.goto('http://localhost:3000', { waitUntil: 'load' });
-
         const config = await page.evaluate(async () => {
             const THREE = await import('three');
             const { Flashlight } = await import('/js/flashlight.js');
@@ -112,8 +108,6 @@ test.describe('Graphics and flashlight enhancements', () => {
     });
 
     test('flashlight intensity lerps smoothly and flicker activates on low battery', async ({ page }) => {
-        await page.goto('http://localhost:3000', { waitUntil: 'load' });
-
         const flickerResult = await page.evaluate(async () => {
             const THREE = await import('three');
             const { Flashlight } = await import('/js/flashlight.js');
@@ -148,8 +142,6 @@ test.describe('Graphics and flashlight enhancements', () => {
     });
 
     test('rescue pulse temporarily boosts intensity', async ({ page }) => {
-        await page.goto('http://localhost:3000', { waitUntil: 'load' });
-
         const pulseResult = await page.evaluate(async () => {
             const THREE = await import('three');
             const { Flashlight } = await import('/js/flashlight.js');
@@ -176,8 +168,6 @@ test.describe('Graphics and flashlight enhancements', () => {
     });
 
     test('newts have species-specific high-quality graphics and eye glow behaviors', async ({ page }) => {
-        await page.goto('http://localhost:3000', { waitUntil: 'load' });
-
         const config = await page.evaluate(async () => {
             const THREE = await import('three');
             const { NewtManager } = await import('/js/newts.js');
@@ -272,8 +262,6 @@ test.describe('Graphics and flashlight enhancements', () => {
     });
 
     test('high resolution textures with anisotropic filtering and mipmaps are generated', async ({ page }) => {
-        await page.goto('http://localhost:3000', { waitUntil: 'load' });
-
         const texturesInfo = await page.evaluate(async () => {
             const THREE = await import('three');
             const { LevelManager } = await import('/js/levels.js');
@@ -282,7 +270,7 @@ test.describe('Graphics and flashlight enhancements', () => {
 
             const scene = new THREE.Scene();
             const camera = new THREE.PerspectiveCamera(75, 1, 0.25, 600);
-            const renderer = window.__game ? window.__game.renderer : { capabilities: { getMaxAnisotropy: () => 16 } };
+            const renderer = new THREE.WebGLRenderer();
 
             const levelMgr = new LevelManager(scene, camera, renderer, false, {
                 highDetail: true,
@@ -342,8 +330,6 @@ test.describe('Graphics and flashlight enhancements', () => {
     });
 
     test('high quality flashlight shadow resolution, lens beam, and cone alpha', async ({ page }) => {
-        await page.goto('http://localhost:3000', { waitUntil: 'load' });
-
         const shadowInfo = await page.evaluate(async () => {
             const THREE = await import('three');
             const { Flashlight } = await import('/js/flashlight.js');
@@ -378,15 +364,13 @@ test.describe('Graphics and flashlight enhancements', () => {
     });
 
     test('terrain PBR materials include normal and roughness maps with anisotropy', async ({ page }) => {
-        await page.goto('http://localhost:3000', { waitUntil: 'load' });
-
         const pbrInfo = await page.evaluate(async () => {
             const THREE = await import('three');
             const { LevelManager } = await import('/js/levels.js');
 
             const scene = new THREE.Scene();
             const camera = new THREE.PerspectiveCamera(75, 1, 0.25, 600);
-            const renderer = window.__game ? window.__game.renderer : { capabilities: { getMaxAnisotropy: () => 16 } };
+            const renderer = new THREE.WebGLRenderer();
 
             const levelMgr = new LevelManager(scene, camera, renderer, false, {
                 highDetail: true,
@@ -425,8 +409,6 @@ test.describe('Graphics and flashlight enhancements', () => {
     });
 
     test('newts and cars use MeshPhysicalMaterial clearcoat and high-res textures on high detail', async ({ page }) => {
-        await page.goto('http://localhost:3000', { waitUntil: 'load' });
-
         const info = await page.evaluate(async () => {
             const THREE = await import('three');
             const { NewtManager } = await import('/js/newts.js');
@@ -461,8 +443,6 @@ test.describe('Graphics and flashlight enhancements', () => {
     });
 
     test('Mona Sans font is loaded locally and applied to body and buttons', async ({ page }) => {
-        await page.goto('http://localhost:3000', { waitUntil: 'load' });
-
         const fontDetails = await page.evaluate(() => {
             const fontLink = document.querySelector('link[href*="mona-sans.css"]');
             const bodyFont = window.getComputedStyle(document.body).fontFamily;

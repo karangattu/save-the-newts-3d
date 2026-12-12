@@ -1,12 +1,6 @@
-import { test, expect } from '@playwright/test';
-
-const BASE_URL = 'http://localhost:3000';
+import { test, expect } from './component-test';
 
 test.describe('Predator attack visibility', () => {
-    test.beforeEach(async ({ page }) => {
-        await page.goto(BASE_URL, { waitUntil: 'networkidle' });
-    });
-
     test('both animals spawn in the player view regardless of look direction', async ({ page }) => {
         const results = await page.evaluate(async () => {
             const THREE = await import('three');
