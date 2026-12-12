@@ -276,7 +276,8 @@ export class Player {
 
     lock() {
         if (this.controls) {
-            this.controls.lock();
+            // Three's lock() discards the promise. Let the game handle denial.
+            return this.controls.domElement.requestPointerLock();
         }
     }
 
@@ -403,6 +404,10 @@ export class Player {
         this.camera.rotation.set(0, 0, 0);
         this.camera.rotation.order = 'YXZ';
         this.camera.up.set(0, 1, 0);
+        this.stopMoving();
+    }
+
+    stopMoving() {
         this.velocity.set(0, 0, 0);
         this.moveForward = false;
         this.moveBackward = false;

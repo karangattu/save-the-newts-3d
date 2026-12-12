@@ -3,6 +3,8 @@ export class UIManager {
     constructor() {
         // Get DOM elements
         this.startScreen = document.getElementById('start-screen');
+        this.pauseScreen = document.getElementById('pause-screen');
+        this.resumeButton = document.getElementById('resume-button');
         this.gameoverScreen = document.getElementById('gameover-screen');
         this.hud = document.getElementById('hud');
         this.vignette = document.getElementById('vignette');
@@ -369,6 +371,18 @@ export class UIManager {
 
     hideStartScreen() {
         this.startScreen.classList.add('hidden');
+    }
+
+    showPauseScreen(denied) {
+        document.getElementById('pause-hint').textContent = denied
+            ? 'Allow mouse control in your browser, then try again.'
+            : 'Resume to control the camera with your mouse.';
+        this.pauseScreen.classList.remove('hidden');
+        this.resumeButton.focus();
+    }
+
+    hidePauseScreen() {
+        this.pauseScreen.classList.add('hidden');
     }
 
     showGameScreen() {

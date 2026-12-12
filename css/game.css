@@ -2104,6 +2104,21 @@ body[data-level="3"] #color-grade {
     margin-right: 5px;
 }
 
+#pause-screen {
+    z-index: 220;
+    background: rgba(3, 8, 16, 0.82);
+    backdrop-filter: blur(6px);
+}
+
+#pause-hint {
+    margin: 6px 0 24px;
+    color: #e2e8f0;
+}
+
+#resume-button i {
+    margin-right: 6px;
+}
+
 /* Click to Start Screen */
 #click-to-start-screen {
     background: rgba(0, 0, 0, 0.9);

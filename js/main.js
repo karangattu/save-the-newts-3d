@@ -14,7 +14,7 @@ import { resolveGraphicsProfile } from './quality.js';
 class Game {
     constructor() {
         // Game state
-        this.state = 'menu'; // 'menu', 'playing', 'gameover', 'loading'
+        this.state = 'menu'; // menu, loading, playing, paused, attacked, gameover
         this.isMobile = false;
         this.isVisibilityPaused = false;
 
@@ -271,11 +271,20 @@ class Game {
 
         // Pointer lock change (desktop only)
         if (!this.isMobile) {
+            this.ui.resumeButton.addEventListener('click', () => this.requestMouseControl());
+            document.addEventListener('pointerlockerror', () => this.pauseForMouse(true));
             document.addEventListener('pointerlockchange', () => {
-                if (!this.player.isLocked() && this.state === 'playing') {
-                    // Player pressed ESC - pause or show menu
+                if (!this.player.isLocked()) {
+                    this.pauseForMouse();
+                } else if (this.state === 'paused') {
+                    this.ui.hidePauseScreen();
+                    this.player.stopMoving();
+                    this.lastTime = performance.now() / 1000;
+                    this.audioManager.startAmbient(this.currentLevel);
+                    this.state = 'playing';
                 }
             });
+            window.addEventListener('gamepaddisconnected', () => this.pauseForMouse());
         }
 
         // Pause heavy updates when tab is hidden (mobile battery + CPU)
@@ -288,6 +297,26 @@ class Game {
                 this.audioManager.startAmbient(this.currentLevel);
             }
         });
+    }
+
+    async requestMouseControl() {
+        try {
+            await this.player.lock();
+        } catch {
+            // Some browsers reject the promise as well as firing pointerlockerror.
+            this.pauseForMouse(true);
+        }
+    }
+
+    pauseForMouse(denied = false) {
+        if (this.player.isLocked() || this.player.gamepadIndex >= 0) return;
+        if (this.state === 'playing') {
+            this.state = 'paused';
+            this.player.stopMoving();
+            this.audioManager.stopAmbient();
+            this.stopCarEngineSounds();
+        }
+        if (this.state === 'paused') this.ui.showPauseScreen(denied);
     }
 
     showIntroVideo() {
@@ -350,16 +379,12 @@ class Game {
         // Start ambient sounds for the current level (crickets in level 1, rain in level 2)
         this.audioManager.startAmbient(this.currentLevel);
 
-        // Lock pointer (desktop only) - this MUST happen within user gesture
-        if (!this.isMobile) {
-            this.player.lock();
-        }
-
         // Show level start poster
         this.ui.showLevelStartMessage(this.currentLevel);
 
         // Set state
         this.state = 'playing';
+        if (!this.isMobile) this.requestMouseControl();
     }
 
     async startGame() {
@@ -431,10 +456,7 @@ class Game {
             this.carManager.reset();
 
             // Reset car engine sounds
-            this.carEngineSounds.forEach((sound) => {
-                this.audioManager.stopCarEngine(sound);
-            });
-            this.carEngineSounds.clear();
+            this.stopCarEngineSounds();
 
             // Update UI
             this.ui.updateLevel(this.currentLevel);
@@ -474,10 +496,7 @@ class Game {
         this.flashlight.reset();
 
         // Reset car engine sounds
-        this.carEngineSounds.forEach((sound) => {
-            this.audioManager.stopCarEngine(sound);
-        });
-        this.carEngineSounds.clear();
+        this.stopCarEngineSounds();
 
         // Clear predator
         this.predatorManager.reset();
@@ -499,6 +518,8 @@ class Game {
         // Set state back to playing
         this.lastTime = performance.now() / 1000;
         this.state = 'playing';
+        // Escape may have released the mouse while the next level loaded.
+        if (!this.isMobile) this.pauseForMouse();
     }
 
     async prepareLevel() {
@@ -573,10 +594,7 @@ class Game {
         this.audioManager.stopAmbient();
 
         // Stop car engine sounds
-        this.carEngineSounds.forEach((sound) => {
-            this.audioManager.stopCarEngine(sound);
-        });
-        this.carEngineSounds.clear();
+        this.stopCarEngineSounds();
 
         // Play appropriate sound
         if (reason === 'car' || reason === 'stealth-car') {
@@ -802,6 +820,11 @@ class Game {
         }
     }
 
+    stopCarEngineSounds() {
+        this.carEngineSounds.forEach(sound => this.audioManager.stopCarEngine(sound));
+        this.carEngineSounds.clear();
+    }
+
     updateCarEngineSounds() {
         const cars = this.carManager.getCars();
         const playerPos = this.player.getPosition();
@@ -881,7 +904,7 @@ class Game {
 
     animate() {
         requestAnimationFrame(() => this.animate());
-        if (this.state === 'loading') return;
+        if (this.state === 'loading' || this.state === 'paused') return;
 
         const nowMs = performance.now();
         const currentTime = nowMs / 1000;
