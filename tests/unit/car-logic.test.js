@@ -190,3 +190,33 @@ describe('CarManager logic', () => {
         expect(positions[5]).toBeCloseTo(19.38);
     });
 });
+
+describe('traffic rendering', () => {
+    const manager = new CarManager(new THREE.Scene(), null, { enableDynamicLights: false });
+
+    test('windshield and roof face outward', () => {
+        const canopy = new THREE.Mesh(manager.createModel3CanopyGeometry(), manager.sharedMaterials.glass);
+        const ray = new THREE.Raycaster(new THREE.Vector3(0, 3, -0.35), new THREE.Vector3(0, -1, 0));
+        expect(ray.intersectObject(canopy)[0].point.y).toBeCloseTo(1.44, 2);
+    });
+
+    test.each(['car', 'sedan', 'suv', 'truck'])('%s has unobstructed windows and running lights', type => {
+        const car = manager.createVehicleMesh(false, type);
+        const visibleMaterial = (origin, direction) => new THREE.Raycaster(
+            new THREE.Vector3(...origin), new THREE.Vector3(...direction)
+        ).intersectObject(car)[0]?.object.material;
+        expect(visibleMaterial([3, 1.16, 0], [-1, 0, 0]) === manager.sharedMaterials.glass).toBe(true);
+        expect(visibleMaterial([0.55, 0.70, 4], [0, 0, -1]) === manager.sharedMaterials.headlightGlow).toBe(true);
+        expect(visibleMaterial([0.55, 0.76, -4], [0, 0, 1]) === manager.sharedMaterials.taillightOn).toBe(true);
+    });
+
+    test.each([false, true])('overflow vehicles share geometry and keep independent transforms (stealth %s)', stealth => {
+        const cars = Array.from({ length: 4 }, () => manager.acquireFromPool('car', stealth));
+        const first = cars[0], last = cars[3];
+        expect(last.position).not.toBe(first.position);
+        expect(last.children[0].geometry === first.children[0].geometry).toBe(true);
+        expect(!!last.userData.isStealth).toBe(stealth);
+        expect(last.visible).toBe(true);
+        cars.forEach(mesh => manager.releaseToPool({ mesh, vehicleType: 'car' }));
+    });
+});
