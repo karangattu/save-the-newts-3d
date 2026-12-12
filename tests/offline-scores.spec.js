@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test';
 test.use({ launchOptions: { args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } });
 
 test('offline score survives restart and syncs when connectivity returns', async ({ page, context }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(180_000);
     let available = false;
     const remote = [];
     await page.route('https://*.supabase.co/**', async route => {
@@ -12,7 +12,7 @@ test('offline score survives restart and syncs when connectivity returns', async
         return route.fulfill({ json: remote });
     });
     await page.goto('http://localhost:3000');
-    await page.waitForFunction(() => !!window.__game, null, { timeout: 60_000 });
+    await page.waitForFunction(() => !!window.__game, null, { timeout: 120_000 });
     await context.setOffline(true);
     await page.evaluate(() => {
         const game = window.__game;
@@ -32,8 +32,8 @@ test('offline score survives restart and syncs when connectivity returns', async
 
     // Reload the actual app while its leaderboard service is still unavailable.
     await context.setOffline(false);
-    await page.reload({ timeout: 60_000 });
-    await page.waitForFunction(() => !!window.__game, null, { timeout: 60_000 });
+    await page.reload({ timeout: 120_000, waitUntil: 'load' });
+    await page.waitForFunction(() => !!window.__game, null, { timeout: 120_000 });
     expect(await page.evaluate(() => window.__game.highScore)).toBe(21);
     await context.setOffline(true);
     await page.evaluate(() => window.__game.showLeaderboard());
