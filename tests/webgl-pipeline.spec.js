@@ -64,7 +64,7 @@ test.describe('Android browser gameplay', () => {
             const { renderer, carManager, newtManager } = game;
             const hidden = [...carManager.carPool.values()].flatMap(pool => pool.available).concat(newtManager.newtPool);
             const positions = hidden.map(mesh => mesh.position.clone());
-            await game.compileSceneShaders();
+            await game.prepareLevel();
             const restored = hidden.every((mesh, index) => !mesh.visible && positions[index].equals(mesh.position));
             game.state = 'playing';
             for (let i = 0; i < 150; i++) game.updateAdaptiveQuality(16, 5000 + i * 16);
@@ -81,4 +81,35 @@ test.describe('Android browser gameplay', () => {
         expect(result.shadowSize).toBe(1024);
         expect(result.scale).toBeLessThan(1);
     });
+});
+
+test('desktop prepares traffic and both lighting modes before play', async ({ page }) => {
+    test.slow();
+    await page.goto('http://localhost:3000');
+    const result = await page.evaluate(async () => {
+        const game = window.__game;
+        game.isVisibilityPaused = true;
+        const { renderer, carManager, newtManager, flashlight } = game;
+        const samples = [...carManager.carPool.values()].map(pool => pool.available[0]);
+        samples.push(newtManager.newtPool[0]);
+        const positions = samples.map(mesh => mesh.position.clone());
+        const modes = [];
+        const render = renderer.render.bind(renderer);
+        renderer.render = (...args) => {
+            if (samples.every(mesh => mesh.visible)) modes.push(flashlight.spotlight.castShadow);
+            return render(...args);
+        };
+        await game.startGameWithLoading();
+        const restored = samples.every((mesh, i) => !mesh.visible && positions[i].equals(mesh.position));
+        const quality = flashlight.qualityLevel;
+        const programs = renderer.info.programs.length;
+        game.qualityLevel = 1;
+        game.applyQualitySettings();
+        render(game.scene, game.camera);
+        return { modes, restored, quality, extraPrograms: renderer.info.programs.length - programs };
+    });
+    expect(result.modes).toEqual([false, true]);
+    expect(result.restored).toBe(true);
+    expect(result.quality).toBe(3);
+    expect(result.extraPrograms).toBe(0);
 });

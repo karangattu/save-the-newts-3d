@@ -297,6 +297,7 @@ class Game {
     }
 
     async startGameWithLoading() {
+        this.state = 'loading';
         this.audioManager.stopVideoMusic();
 
         // Show loading screen
@@ -305,10 +306,7 @@ class Game {
         // Let the loading overlay paint, then compile pooled-object shaders
         // before gameplay so the first car/newt appearance cannot stall a frame.
         await new Promise(resolve => requestAnimationFrame(resolve));
-        if (!this.shaderWarmupPromise) {
-            this.shaderWarmupPromise = this.compileSceneShaders();
-        }
-        await this.shaderWarmupPromise;
+        await this.prepareLevel();
 
         // Show click to start screen (allows proper pointer lock on desktop)
         this.ui.showClickToStartScreen();
@@ -383,6 +381,12 @@ class Game {
 
         // Stop any running ambient sounds from previous session
         this.audioManager.stopAmbient();
+
+        // Paint the overlay before rebuilding the terrain and its textures.
+        this.state = 'loading';
+        this.ui.hideGameOver();
+        this.ui.showLoadingScreen();
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
         // Reload level 1
         const levelData = this.levelManager.loadLevel(1);
@@ -479,7 +483,7 @@ class Game {
         this.predatorManager.reset();
 
         // Compile the new level while its loading overlay is still visible.
-        await this.compileSceneShaders();
+        await this.prepareLevel();
 
         // Hide loading screen
         this.ui.hideLoadingScreen();
@@ -493,7 +497,29 @@ class Game {
         this.audioManager.startAmbient(this.currentLevel);
 
         // Set state back to playing
+        this.lastTime = performance.now() / 1000;
         this.state = 'playing';
+    }
+
+    async prepareLevel() {
+        // Medium and high share a light layout. Low removes two lights and
+        // shadows, requiring different shader programs.
+        if (!this.isMobile && this.graphicsProfile.qualityLevel > 1) {
+            const light = this.flashlight;
+            const fill = light.fillLight.intensity;
+            const glow = light.outerGlow.intensity;
+            try {
+                light.setQualityLevel(this.qualityLevel === 1 ? 2 : 1);
+                await this.compileSceneShaders();
+                this.warmUpTraffic();
+            } finally {
+                light.setQualityLevel(this.qualityLevel);
+                light.fillLight.intensity = fill;
+                light.outerGlow.intensity = glow;
+            }
+        }
+        await this.compileSceneShaders();
+        if (!this.isMobile || this.graphicsProfile.name === 'android-browser') this.warmUpTraffic();
     }
 
     async compileSceneShaders() {
@@ -503,10 +529,9 @@ class Game {
             console.warn('Async shader warmup failed; using synchronous fallback.', error);
             this.renderer.compile(this.scene, this.camera);
         }
-        if (this.graphicsProfile.name === 'android-browser') this.warmUpTraffic();
     }
 
-    // Some mobile drivers defer pipeline setup and buffer uploads until the
+    // Some drivers defer pipeline setup and buffer uploads until the
     // first draw. Draw a sample of each model under the loading screen.
     warmUpTraffic() {
         const { renderer, camera } = this;
@@ -516,7 +541,7 @@ class Game {
         for (const pool of this.carManager.carPool.values()) {
             if (pool.available.length) samples.push(pool.available[0]);
         }
-        const newt = this.newtManager.newtPool[0];
+        const newt = this.newtManager.newtPool.find(mesh => mesh.parent === this.scene);
         if (newt) samples.push(newt);
         const positions = samples.map(mesh => mesh.position.clone());
         const center = camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(8).add(camera.position);
@@ -856,6 +881,7 @@ class Game {
 
     animate() {
         requestAnimationFrame(() => this.animate());
+        if (this.state === 'loading') return;
 
         const nowMs = performance.now();
         const currentTime = nowMs / 1000;
