@@ -68,6 +68,7 @@ class Game {
         // Android APK assets are local, so raise texture resolution as well.
         this.graphicsProfile = resolveGraphicsProfile({
             isMobile: this.isMobile,
+            isNative: window.Capacitor?.isNativePlatform?.() === true,
             userAgent: navigator.userAgent,
             search: window.location.search
         });
@@ -109,7 +110,8 @@ class Game {
             textureScale: this.graphicsProfile.textureScale
         });
 
-        // Load level 1
+        // Set density before level construction allocates the scenery.
+        this.levelManager.setQualityLevel(this.qualityLevel);
         const levelData = this.levelManager.loadLevel(1);
         this.roadCurve = levelData.roadCurve;
         this.roadBounds = levelData.roadBounds;
@@ -170,11 +172,16 @@ class Game {
         this.camera.aspect = window.innerWidth / window.innerHeight;
         this.camera.updateProjectionMatrix();
         this.renderer.setSize(window.innerWidth, window.innerHeight);
-        this.renderer.setPixelRatio(this.getTargetPixelRatio());
+        this.updatePixelRatio();
     }
 
     getTargetPixelRatio() {
         return Math.min(window.devicePixelRatio || 1, this.maxPixelRatio) * this.resolutionScale;
+    }
+
+    updatePixelRatio() {
+        const ratio = this.getTargetPixelRatio();
+        if (ratio !== this.renderer.getPixelRatio()) this.renderer.setPixelRatio(ratio);
     }
 
     applyQualitySettings() {
@@ -182,7 +189,7 @@ class Game {
         this.flashlight.setQualityLevel(this.qualityLevel);
         this.newtManager.setQualityLevel(this.qualityLevel);
         this.carManager.setQualityLevel(this.qualityLevel);
-        this.renderer.setPixelRatio(this.getTargetPixelRatio());
+        this.updatePixelRatio();
     }
 
     updateAdaptiveQuality(frameTimeMs, nowMs) {
@@ -191,11 +198,13 @@ class Game {
         this.frameTimeAverage = this.frameTimeAverage * 0.95 + frameTimeMs * 0.05;
         this.qualitySampleFrames++;
 
-        const cooldownMs = 4000;
-        if (this.qualitySampleFrames < 120 || nowMs - this.lastQualityChange < cooldownMs) return;
+        const reducing = this.frameTimeAverage > 26;
+        const fastResponse = reducing && this.isMobile;
+        if (this.qualitySampleFrames < (fastResponse ? 30 : 120) ||
+            nowMs - this.lastQualityChange < (fastResponse ? 1500 : 4000)) return;
 
         let changed = false;
-        if (this.frameTimeAverage > 26) {
+        if (reducing) {
             if (this.resolutionScale > 0.75) {
                 this.resolutionScale = Math.max(0.75, this.resolutionScale - 0.125);
                 changed = true;
@@ -207,7 +216,7 @@ class Game {
             if (this.resolutionScale < 1) {
                 this.resolutionScale = Math.min(1, this.resolutionScale + 0.125);
                 changed = true;
-            } else if (this.qualityLevel < 3) {
+            } else if (this.qualityLevel < this.graphicsProfile.qualityLevel) {
                 this.qualityLevel++;
                 changed = true;
             }
@@ -493,6 +502,39 @@ class Game {
         } catch (error) {
             console.warn('Async shader warmup failed; using synchronous fallback.', error);
             this.renderer.compile(this.scene, this.camera);
+        }
+        if (this.graphicsProfile.name === 'android-browser') this.warmUpTraffic();
+    }
+
+    // Some mobile drivers defer pipeline setup and buffer uploads until the
+    // first draw. Draw a sample of each model under the loading screen.
+    warmUpTraffic() {
+        const { renderer, camera } = this;
+        const scissor = renderer.getScissor(new THREE.Vector4());
+        const scissorTest = renderer.getScissorTest();
+        const samples = [];
+        for (const pool of this.carManager.carPool.values()) {
+            if (pool.available.length) samples.push(pool.available[0]);
+        }
+        const newt = this.newtManager.newtPool[0];
+        if (newt) samples.push(newt);
+        const positions = samples.map(mesh => mesh.position.clone());
+        const center = camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(8).add(camera.position);
+        try {
+            for (const mesh of samples) {
+                mesh.position.copy(center);
+                mesh.visible = true;
+            }
+            renderer.setScissor(0, 0, 1, 1);
+            renderer.setScissorTest(true);
+            renderer.render(this.scene, camera);
+        } finally {
+            renderer.setScissor(scissor);
+            renderer.setScissorTest(scissorTest);
+            samples.forEach((mesh, i) => {
+                mesh.position.copy(positions[i]);
+                mesh.visible = false;
+            });
         }
     }
 

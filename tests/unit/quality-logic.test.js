@@ -5,9 +5,18 @@ const ANDROID_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 
 const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1';
 
 describe('graphics profile resolution', () => {
-    test('Android gets full detail and 2x procedural textures', () => {
+    test('Android browser limits fill rate and shadow cost while keeping detailed models', () => {
+        const profile = resolveGraphicsProfile({ isMobile: true, userAgent: ANDROID_UA });
+        expect(profile).toMatchObject({
+            name: 'android-browser', qualityLevel: 2, highDetail: true,
+            antialias: false, maxPixelRatio: 1.5, shadowMapSize: 1024, textureScale: 1
+        });
+    });
+
+    test('Android APK gets full detail and 2x procedural textures', () => {
         const profile = resolveGraphicsProfile({
             isMobile: true,
+            isNative: true,
             userAgent: ANDROID_UA,
             search: ''
         });

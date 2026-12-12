@@ -36,7 +36,7 @@ function readQualityOverride(search) {
     }
 }
 
-export function resolveGraphicsProfile({ isMobile = false, userAgent = '', search = '' } = {}) {
+export function resolveGraphicsProfile({ isMobile = false, isNative = false, userAgent = '', search = '' } = {}) {
     const override = readQualityOverride(search);
 
     if (override === 'low') {
@@ -52,7 +52,19 @@ export function resolveGraphicsProfile({ isMobile = false, userAgent = '', searc
     }
 
     if (/Android/i.test(userAgent)) {
-        return createHighProfile('android', 2);
+        if (isNative) return createHighProfile('android', 2);
+        // Keep detailed vehicles and flashlight range, but avoid multisampling
+        // a full device-resolution framebuffer on high-DPI phone screens.
+        return {
+            name: 'android-browser',
+            qualityLevel: 2,
+            highDetail: true,
+            antialias: false,
+            shadows: true,
+            maxPixelRatio: 1.5,
+            textureScale: 1,
+            shadowMapSize: 1024
+        };
     }
 
     return LOW_PROFILE;
