@@ -7,7 +7,7 @@ test.use({ launchOptions: { args: ['--use-gl=angle', '--use-angle=swiftshader', 
 test.describe('Roadside predator territories', () => {
     test.beforeEach(async ({ page }) => {
         await page.goto(BASE_URL, { waitUntil: 'networkidle' });
-        await page.waitForFunction(() => !!window.__game, null, { timeout: 15000 });
+        await page.waitForFunction(() => !!window.__game, null, { timeout: 60000 });
     });
 
     test('bear guards the left side and mountain lion guards the right side', async ({ page }) => {

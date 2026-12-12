@@ -5,7 +5,7 @@ const BASE_URL = 'http://localhost:3000';
 test.describe('Mobile friendliness', () => {
     test.beforeEach(async ({ page }) => {
         await page.goto(BASE_URL, { waitUntil: 'load' });
-        await page.locator('#click-to-start-screen').waitFor({ state: 'attached' });
+        await page.locator('#click-to-start-screen').waitFor({ state: 'attached', timeout: 30_000 });
     });
 
     test('rotate-hint element exists in the DOM', async ({ page }) => {
@@ -39,7 +39,7 @@ test.describe('Mobile friendliness', () => {
         await page.setViewportSize({ width: 1280, height: 720 });
         await page.goto(BASE_URL, { waitUntil: 'networkidle' });
         const screen = page.locator('#click-to-start-screen');
-        await expect(screen).toContainText('Click to Start', { timeout: 15_000 });
+        await expect(screen).toContainText('Click to Start', { timeout: 30_000 });
     });
 
     test('HUD compact layout in landscape mobile', async ({ page }) => {

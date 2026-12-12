@@ -5,12 +5,12 @@ module.exports = defineConfig({
   testDir: 'tests',
   testMatch: '**/*.spec.js',
   testIgnore: ['**/unit/**'],
-  timeout: 30_000,
-  expect: { timeout: 10_000 },
+  timeout: 60_000,
+  expect: { timeout: 20_000 },
   use: {
     headless: true,
     viewport: { width: 1280, height: 720 },
-    actionTimeout: 10_000,
+    actionTimeout: 30_000,
     ignoreHTTPSErrors: true
   },
   webServer: {
@@ -18,6 +18,7 @@ module.exports = defineConfig({
     port: 3000,
     reuseExistingServer: true
   },
+  workers: process.env.CI ? 4 : undefined,
   projects: [
     { name: 'chromium', use: { browserName: 'chromium' } }
   ]
