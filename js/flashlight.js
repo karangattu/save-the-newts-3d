@@ -224,7 +224,7 @@ export class Flashlight {
 
         if (this.rescuePulseTimer > 0) {
             this.rescuePulseTimer -= deltaTime;
-            if (this.rescuePulseTimer <= 0) {
+            if (!this.isOn || this.battery <= 0 || this.rescuePulseTimer <= 0) {
                 this.rescuePulseTimer = 0;
             } else {
                 const pulseProgress = this.rescuePulseTimer / 0.35;

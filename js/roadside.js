@@ -18,7 +18,7 @@ function signMaterial(level, width, height, draw) {
     map.anisotropy = level.getMaxAnisotropy();
     level._levelTextures.push(map);
     return new THREE.MeshStandardMaterial({
-        map, emissiveMap: map, emissive: 0xffffff, emissiveIntensity: 0.28, roughness: 0.65
+        map, emissiveMap: map, emissive: 0xffffff, emissiveIntensity: 0.04, roughness: 0.65
     });
 }
 
@@ -30,7 +30,7 @@ export function buildRoadside(level) {
     const wood = new THREE.MeshStandardMaterial({ color: 0x664531, roughness: 0.9 });
     const cable = new THREE.MeshBasicMaterial({ color: 0x101419 });
     const ivory = new THREE.MeshStandardMaterial({ color: 0xe1d9c8, roughness: 0.8 });
-    const amber = new THREE.MeshStandardMaterial({ color: 0xffbf44, emissive: 0xff8a17, emissiveIntensity: 0.65 });
+    const amber = new THREE.MeshStandardMaterial({ color: 0xffbf44, emissive: 0xff8a17, emissiveIntensity: 0.2 });
     const unit = new THREE.BoxGeometry();
     const up = new THREE.Vector3(0, 1, 0);
 

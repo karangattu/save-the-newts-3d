@@ -1068,14 +1068,15 @@ export class LevelManager {
         eqTex.dispose();
 
         this.scene.environment = this._envRenderTarget.texture;
-        this.scene.environmentIntensity = levelNum === 2 ? 0.65 : (levelNum === 3 ? 0.5 : 0.45);
+        // Keep the wet road from backlighting crossings outside the flashlight beam.
+        this.scene.environmentIntensity = levelNum === 2 ? 0.008 : 0.012;
         return this._envRenderTarget.texture;
     }
 
     // ==================== LEVEL 1: CLEAR NIGHT ====================
     createLevel1() {
         this.scene.background = new THREE.Color(0x070714);
-        this.scene.fog = new THREE.FogExp2(0x44596b, 0.017);
+        this.scene.fog = new THREE.FogExp2(0x19283c, 0.017);
 
         this.createEnvironmentMap(1);
         createSky(this, 1);
@@ -1083,13 +1084,13 @@ export class LevelManager {
         this.createWesternToads(6);
         this.createMoths(15);
         this.createStars();
-        this.createMoonlight(0.3);
+        this.createMoonlight(0.0015);
 
-        const ambient = new THREE.AmbientLight(0x1a1a2e, 0.45);
+        const ambient = new THREE.AmbientLight(0x1a1a2e, 0.01);
         this.scene.add(ambient);
         this.levelObjects.push(ambient);
 
-        const hemi = new THREE.HemisphereLight(0xaccdee, 0x262032, 0.45);
+        const hemi = new THREE.HemisphereLight(0xaccdee, 0x262032, 0.005);
         this.scene.add(hemi);
         this.levelObjects.push(hemi);
     }
@@ -1137,7 +1138,7 @@ export class LevelManager {
     // ==================== LEVEL 2: JUST AFTER SUNSET ====================
     createLevel2() {
         this.scene.background = new THREE.Color(0x0d0714);
-        this.scene.fog = new THREE.FogExp2(0x735666, 0.015);
+        this.scene.fog = new THREE.FogExp2(0x392432, 0.015);
 
         this.createEnvironmentMap(2);
         createSky(this, 2);
@@ -1145,17 +1146,17 @@ export class LevelManager {
         this.createWesternToads(10);
         this.createMoths(25);
         this.createStars(300, 0.35, 0.8);
-        this.createMoonlight(0.15);
+        this.createMoonlight(0.001);
 
-        const ambient = new THREE.AmbientLight(0x1a1020, 0.35);
+        const ambient = new THREE.AmbientLight(0x1a1020, 0.012);
         this.scene.add(ambient);
         this.levelObjects.push(ambient);
 
-        const hemi = new THREE.HemisphereLight(0xd8c3dd, 0x301923, 0.48);
+        const hemi = new THREE.HemisphereLight(0xd8c3dd, 0x301923, 0.006);
         this.scene.add(hemi);
         this.levelObjects.push(hemi);
 
-        const horizonLight = new THREE.DirectionalLight(0xff6633, 0.35);
+        const horizonLight = new THREE.DirectionalLight(0xff6633, 0.002);
         horizonLight.position.set(-50, 5, 0);
         this.scene.add(horizonLight);
         this.levelObjects.push(horizonLight);
@@ -1164,20 +1165,20 @@ export class LevelManager {
     // ==================== LEVEL 3: RAIN & WIND STORM ====================
     createLevel3() {
         this.scene.background = new THREE.Color(0x040409);
-        this.scene.fog = new THREE.FogExp2(0x334351, 0.029);
+        this.scene.fog = new THREE.FogExp2(0x142231, 0.029);
 
         this.createEnvironmentMap(3);
         createSky(this, 3);
         this.createRoad(1);
         this.createPuddles();
         this.createRain();
-        this.createMoonlight(0.12);
+        this.createMoonlight(0.0006);
 
-        const ambient = new THREE.AmbientLight(0x111122, 0.3);
+        const ambient = new THREE.AmbientLight(0x111122, 0.01);
         this.scene.add(ambient);
         this.levelObjects.push(ambient);
 
-        const hemi = new THREE.HemisphereLight(0x8daacc, 0x191724, 0.42);
+        const hemi = new THREE.HemisphereLight(0x8daacc, 0x191724, 0.005);
         this.scene.add(hemi);
         this.levelObjects.push(hemi);
         this.windStrength = 1.0;
@@ -1239,7 +1240,7 @@ export class LevelManager {
         }
         this.rainGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
         this.rain = new THREE.LineSegments(this.rainGeometry, new THREE.LineBasicMaterial({
-            color: 0x94a9bd, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending,
+            color: 0x94a9bd, transparent: true, opacity: 0.24, blending: THREE.AdditiveBlending,
             depthWrite: false
         }));
         this.rain.frustumCulled = false;
@@ -1247,8 +1248,8 @@ export class LevelManager {
         this.applyRainQuality();
     }
 
-    createMoonlight(intensity = 0.12) {
-        const moonlight = new THREE.DirectionalLight(0x96ccff, intensity * 2.2);
+    createMoonlight(intensity) {
+        const moonlight = new THREE.DirectionalLight(0x96ccff, intensity);
         moonlight.position.set(-11, 15, -48);
         // No shadow casting here: at night the flashlight is the only shadow source
         // that is perceptible, and skipping this pass removes a full scene render.
@@ -1316,7 +1317,7 @@ export class LevelManager {
         }
         const splash = new THREE.Mesh(
             new THREE.RingGeometry(0.02, 0.08, 8),
-            new THREE.MeshBasicMaterial({ color: 0x6688aa, transparent: true, opacity: 0.8, side: THREE.DoubleSide })
+            new THREE.MeshBasicMaterial({ color: 0x293a50, transparent: true, opacity: 0.8, side: THREE.DoubleSide })
         );
         splash.rotation.x = -Math.PI / 2;
         splash.position.set(x, 0.05, z);

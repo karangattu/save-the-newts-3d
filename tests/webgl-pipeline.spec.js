@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 
 test.use({ launchOptions: { args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } });
 
-test('active game scene generates IBL environment and sky dome across all 3 levels without errors', async ({ page }) => {
+test('all three skies keep newts dark until the flashlight reveals them', async ({ page }) => {
     test.slow(); // Build and render all three levels with software WebGL.
     const errors = [];
     page.on('pageerror', err => errors.push(err.message));
@@ -16,14 +16,48 @@ test('active game scene generates IBL environment and sky dome across all 3 leve
     const levelStates = await page.evaluate(() => {
         const game = window.__game;
         game.isVisibilityPaused = true;
+        game.player.reset();
+        const { renderer, camera, scene, flashlight, newtManager } = game;
+        renderer.setSize(320, 180, false);
+        newtManager.spawnNewt(camera.position, true);
+        const newt = newtManager.newts[0].mesh;
+        const gl = renderer.getContext();
+        const render = (visible) => {
+            newt.visible = visible;
+            renderer.render(scene, camera);
+            const pixels = new Uint8Array(gl.drawingBufferWidth * gl.drawingBufferHeight * 4);
+            gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+            return pixels;
+        };
+
+        // Compare the same frozen crossing with and without its newt. Count
+        // pixels with visible contrast against the pavement, ignoring rounding.
+        const contrastPixels = (on) => {
+            flashlight.setOn(on);
+            for (let i = 0; i < 60; i++) flashlight.update(1 / 60, i / 60);
+            for (let i = 0; i < newtManager.illuminationCheckInterval; i++) {
+                newtManager.update(0, 0, camera.position);
+            }
+            const road = render(false);
+            const crossing = render(true);
+            let count = 0;
+            for (let i = 0; i < road.length; i += 4) {
+                if (Math.abs(road[i] - crossing[i]) > 12 ||
+                    Math.abs(road[i + 1] - crossing[i + 1]) > 12 ||
+                    Math.abs(road[i + 2] - crossing[i + 2]) > 12) count++;
+            }
+            return count;
+        };
 
         const inspectLevel = (levelNum) => {
-            game.renderer.render(game.scene, game.camera);
+            game.levelManager.updateWeather(5);
             const hasSkyDome = game.levelManager.levelObjects.some(obj => obj.userData && obj.userData.isSkyDome);
             return {
                 levelNum,
                 hasEnvironment: !!game.scene.environment,
                 environmentIntensity: game.scene.environmentIntensity,
+                unlit: contrastPixels(false),
+                lit: contrastPixels(true),
                 hasSkyDome
             };
         };
@@ -39,7 +73,9 @@ test('active game scene generates IBL environment and sky dome across all 3 leve
     expect(errors).toEqual([]);
     for (const state of levelStates) {
         expect(state.hasEnvironment).toBe(true);
-        expect(state.environmentIntensity).toBeGreaterThan(0.3);
+        expect(state.environmentIntensity).toBeGreaterThan(0);
+        expect(state.unlit, `Level ${state.levelNum} with flashlight off`).toBeLessThan(10);
+        expect(state.lit, `Level ${state.levelNum} with flashlight on`).toBeGreaterThan(40);
         expect(state.hasSkyDome).toBe(true);
     }
 });

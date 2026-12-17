@@ -441,13 +441,9 @@ export class NewtManager {
         if (isBonus) {
             mesh.userData.bodyMaterial.color.setHex(0x16181A);
             mesh.userData.bellyMaterial.color.setHex(0xFF3300);
-            mesh.userData.bodyMaterial.emissive.setHex(0x220000);
-            mesh.userData.bellyMaterial.emissive.setHex(0x220000);
         } else {
             mesh.userData.bodyMaterial.color.setHex(0x643216);
             mesh.userData.bellyMaterial.color.setHex(0xFFAA00);
-            mesh.userData.bodyMaterial.emissive.setHex(0x000000);
-            mesh.userData.bellyMaterial.emissive.setHex(0x000000);
         }
 
         const legs = mesh.userData.legs;

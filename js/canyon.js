@@ -29,8 +29,8 @@ export function createSky(level, weather) {
     const sky = new THREE.ShaderMaterial({
         side: THREE.BackSide, depthWrite: false,
         uniforms: {
-            horizon: { value: new THREE.Color([0, 0x7996a7, 0xff965b, 0x596878][weather]) },
-            zenith: { value: new THREE.Color([0, 0x060f20, 0x251f46, 0x0a101d][weather]) },
+            horizon: { value: new THREE.Color([0, 0x314960, 0x954331, 0x27384a][weather]) },
+            zenith: { value: new THREE.Color([0, 0x030918, 0x170e29, 0x050a11][weather]) },
             storm: { value: weather === 3 ? 1 : 0 },
             moon: { value: weather === 1 ? 1 : 0 }
         },
@@ -64,7 +64,7 @@ export function createSky(level, weather) {
                 float r = distance(d, normalize(vec3(-.23, .32, -1.)));
                 vec3 sky = mix(zenith, horizon, exp(-h*5.2));
                 vec3 silver = vec3(.68,.85,1.);
-                sky += moon * silver * (.28*exp(-r*7.) + .65*exp(-r*32.)
+                sky += moon * silver * (.075*exp(-r*9.) + .48*exp(-r*38.)
                        + (1.-smoothstep(.025,.027,r)) * (2.5+noise(d.xy*145.)));
                 float veil = smoothstep(.27,.82,cloud);
                 sky = mix(sky, zenith + horizon*.10, veil * (.63+.36*storm));

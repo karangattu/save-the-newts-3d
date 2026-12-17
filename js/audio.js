@@ -9,6 +9,7 @@ export class AudioManager {
         this.frogInterval = null;
         this.owlInterval = null;
         this.thunderInterval = null;
+        this.rainBuffer = null;
 
         if (typeof Audio !== 'undefined') {
             this.backgroundTrack = new Audio('assets/background_track.mp3');
@@ -71,7 +72,9 @@ export class AudioManager {
             this.backgroundTrack.play().catch(() => {});
         }
 
-        this.createWindSound(level === 3 ? 0.14 : 0.04);
+        // Endless waves continue on the storm map, including after a pause.
+        const storm = level >= 3;
+        this.createWindSound(storm ? 0.14 : 0.04);
 
         if (level <= 2) {
             this.startCrickets(level === 1);
@@ -85,7 +88,7 @@ export class AudioManager {
             this.startDuskAmbient();
         }
 
-        if (level === 3) {
+        if (storm) {
             this.createRainSound();
             this.createStormWind();
         }
@@ -269,8 +272,40 @@ export class AudioManager {
         this.ambientNodes.push(windNoise, lfo);
     }
     
-    createRainSound() {
+    async createRainSound() {
         if (!this.isInitialized) return;
+        this.thunderInterval = setInterval(() => {
+            if (Math.random() < 0.12) {
+                this.playThunder();
+            }
+        }, 7500);
+
+        // Ylmir, Rain (loopable), take 1, CC0. https://opengameart.org/content/rain-loopable
+        const nodes = this.ambientNodes;
+        this.rainBuffer ??= fetch('assets/rain.mp3')
+            .then(response => response.arrayBuffer())
+            .then(bytes => this.audioContext.decodeAudioData(bytes))
+            .catch(() => null);
+        const buffer = await this.rainBuffer;
+        // stopAmbient replaces this list on pause, restart or a level change.
+        if (nodes !== this.ambientNodes) return;
+        if (!buffer) {
+            this.rainBuffer = null;
+            this.createSyntheticRain();
+            return;
+        }
+        const rain = this.audioContext.createBufferSource();
+        rain.buffer = buffer;
+        rain.loop = true;
+        const gain = this.audioContext.createGain();
+        gain.gain.value = 0.8;
+        rain.connect(gain);
+        gain.connect(this.masterGain);
+        rain.start();
+        nodes.push(rain);
+    }
+
+    createSyntheticRain() {
         const buffer = this.getNoiseBuffer(2);
         if (!buffer) return;
         
@@ -296,12 +331,6 @@ export class AudioManager {
         
         rainNoise.start();
         this.ambientNodes.push(rainNoise);
-        
-        this.thunderInterval = setInterval(() => {
-            if (Math.random() < 0.12) {
-                this.playThunder();
-            }
-        }, 7500);
     }
     
     playThunder() {
