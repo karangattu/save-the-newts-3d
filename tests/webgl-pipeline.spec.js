@@ -149,3 +149,40 @@ test('desktop prepares traffic and both lighting modes before play', async ({ pa
     expect(result.quality).toBe(3);
     expect(result.extraPrograms).toBe(0);
 });
+
+test('transitioning to level 2 cleans up active splats without shader compile errors', async ({ page }) => {
+    test.slow();
+    const errors = [];
+    page.on('pageerror', err => errors.push(err.message));
+
+    await page.goto('http://localhost:3000/?quality=low', { waitUntil: 'load' });
+    await page.waitForFunction(() => !!window.__game);
+
+    const result = await page.evaluate(async () => {
+        const game = window.__game;
+        game.isVisibilityPaused = true;
+        game.newtManager.createSplatEffect(game.player.getPosition());
+        const splatCountBefore = game.newtManager.splatEffects.length;
+        const splatMesh = game.newtManager.splatEffects[0]?.mesh;
+        const splatInSceneBefore = splatMesh?.parent === game.scene;
+
+        await game.loadNextLevel();
+
+        return {
+            splatCountBefore,
+            splatInSceneBefore,
+            splatCountAfter: game.newtManager.splatEffects.length,
+            splatInSceneAfter: splatMesh?.parent === game.scene,
+            currentLevel: game.currentLevel,
+            state: game.state
+        };
+    });
+
+    expect(errors).toEqual([]);
+    expect(result.splatCountBefore).toBe(1);
+    expect(result.splatInSceneBefore).toBe(true);
+    expect(result.splatCountAfter).toBe(0);
+    expect(result.splatInSceneAfter).toBe(false);
+    expect(result.currentLevel).toBe(2);
+    expect(result.state).not.toBe('loading');
+});

@@ -94,4 +94,61 @@ describe('NewtManager logic', () => {
         expect(manager.rescuedCount).toBe(1);
         expect(rescued.length).toBe(1);
     });
+
+    test('createSplatEffect tracks splats and updateSplatEffects disposes them after 5s', () => {
+        const scene = new THREE.Scene();
+        const manager = new NewtManager(scene, null, new LimekilnRoad(), true);
+        const origSetTimeout = globalThis.setTimeout;
+        let timeoutCalled = false;
+        globalThis.setTimeout = (...args) => {
+            timeoutCalled = true;
+            return origSetTimeout(...args);
+        };
+        try {
+            manager.createSplatEffect(new THREE.Vector3(1, 0, 2));
+        } finally {
+            globalThis.setTimeout = origSetTimeout;
+        }
+
+        expect(timeoutCalled).toBe(false);
+        expect(manager.splatEffects.length).toBe(1);
+        const effect = manager.splatEffects[0];
+        expect(effect.mesh.parent).toBe(scene);
+
+        let geoDisposed = false;
+        let matDisposed = false;
+        effect.geometry.dispose = () => { geoDisposed = true; };
+        effect.material.dispose = () => { matDisposed = true; };
+
+        manager.updateSplatEffects(4.9);
+        expect(manager.splatEffects.length).toBe(1);
+        expect(effect.mesh.parent).toBe(scene);
+        expect(geoDisposed).toBe(false);
+        expect(matDisposed).toBe(false);
+
+        manager.updateSplatEffects(0.2);
+        expect(manager.splatEffects.length).toBe(0);
+        expect(effect.mesh.parent).toBeNull();
+        expect(geoDisposed).toBe(true);
+        expect(matDisposed).toBe(true);
+    });
+
+    test('reset removes and disposes active splatEffects immediately', () => {
+        const scene = new THREE.Scene();
+        const manager = new NewtManager(scene, null, new LimekilnRoad(), true);
+        manager.createSplatEffect(new THREE.Vector3(0, 0, 0));
+        expect(manager.splatEffects.length).toBe(1);
+
+        const effect = manager.splatEffects[0];
+        let geoDisposed = false;
+        let matDisposed = false;
+        effect.geometry.dispose = () => { geoDisposed = true; };
+        effect.material.dispose = () => { matDisposed = true; };
+
+        manager.reset();
+        expect(manager.splatEffects.length).toBe(0);
+        expect(effect.mesh.parent).toBeNull();
+        expect(geoDisposed).toBe(true);
+        expect(matDisposed).toBe(true);
+    });
 });

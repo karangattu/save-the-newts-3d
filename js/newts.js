@@ -192,6 +192,7 @@ export class NewtManager {
 
         // Rescue celebration particles
         this.rescueEffects = [];
+        this.splatEffects = [];
 
         // Newt pooling to avoid runtime allocations
         this.newtPool = [];
@@ -708,6 +709,7 @@ export class NewtManager {
         }
 
         this.updateRescueEffects(deltaTime);
+        this.updateSplatEffects(deltaTime);
 
         return rescuedNewts;
     }
@@ -721,6 +723,7 @@ export class NewtManager {
             const oldest = this.rescueEffects.shift();
             this.scene.remove(oldest.points);
             oldest.geometry.dispose();
+            oldest.material.dispose();
         }
 
         const count = 20;
@@ -829,11 +832,28 @@ export class NewtManager {
         splat.position.y = 0.02;
         this.scene.add(splat);
 
-        setTimeout(() => {
-            this.scene.remove(splat);
-            splatGeometry.dispose();
-            splatMaterial.dispose();
-        }, 5000);
+        if (!this.splatEffects) this.splatEffects = [];
+        this.splatEffects.push({
+            mesh: splat,
+            geometry: splatGeometry,
+            material: splatMaterial,
+            life: 0,
+            maxLife: 5.0
+        });
+    }
+
+    updateSplatEffects(deltaTime) {
+        if (!this.splatEffects || this.splatEffects.length === 0) return;
+        for (let i = this.splatEffects.length - 1; i >= 0; i--) {
+            const effect = this.splatEffects[i];
+            effect.life += deltaTime;
+            if (effect.life >= effect.maxLife) {
+                this.scene.remove(effect.mesh);
+                effect.geometry.dispose();
+                effect.material.dispose();
+                this.splatEffects.splice(i, 1);
+            }
+        }
     }
 
     reset() {
@@ -850,5 +870,14 @@ export class NewtManager {
             effect.material.dispose();
         });
         this.rescueEffects = [];
+
+        if (this.splatEffects) {
+            this.splatEffects.forEach(effect => {
+                this.scene.remove(effect.mesh);
+                effect.geometry.dispose();
+                effect.material.dispose();
+            });
+            this.splatEffects = [];
+        }
     }
 }
