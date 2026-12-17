@@ -11,39 +11,29 @@ test.describe('Roadside predator territories', () => {
     });
 
     test('bear guards the left side and mountain lion guards the right side', async ({ page }) => {
-        const results = await page.evaluate(async () => {
-            const THREE = await import('three');
+        const results = await page.evaluate(() => {
             const game = window.__game;
             const originalGetPosition = game.player.getPosition;
-            const originalGetRoadDataAtZ = game.levelManager.getRoadDataAtZ;
             const originalRandom = Math.random;
-
             try {
-                game.levelManager.getRoadDataAtZ = (z) => ({
-                    point: new THREE.Vector3(0, 0, z),
-                    normal: new THREE.Vector3(1, 0, 0)
-                });
                 Math.random = () => 0;
-
-                const checkAt = (x) => {
-                    game.player.getPosition = () => new THREE.Vector3(x, 1.7, 0);
-                    return game.checkDangerZones();
-                };
-
-                return {
-                    road: checkAt(0),
-                    bear: checkAt(-20),
-                    mountainLion: checkAt(20)
-                };
+                return [130, 210, 300].map(d => {
+                    const checkAt = (lateral) => {
+                        game.player.getPosition = () => game.roadCurve.offset(d, lateral, 1.7);
+                        return game.checkDangerZones();
+                    };
+                    return { road: checkAt(0), bear: checkAt(-13), mountainLion: checkAt(19) };
+                });
             } finally {
                 game.player.getPosition = originalGetPosition;
-                game.levelManager.getRoadDataAtZ = originalGetRoadDataAtZ;
                 Math.random = originalRandom;
             }
         });
 
-        expect(results.road).toEqual({ inDanger: false });
-        expect(results.bear).toEqual({ inDanger: true, type: 'predator', predator: 'bear' });
-        expect(results.mountainLion).toEqual({ inDanger: true, type: 'predator', predator: 'mountain lion' });
+        for (const result of results) {
+            expect(result.road).toEqual({ inDanger: false });
+            expect(result.bear).toEqual({ inDanger: true, type: 'predator', predator: 'bear' });
+            expect(result.mountainLion).toEqual({ inDanger: true, type: 'predator', predator: 'mountain lion' });
+        }
     });
 });

@@ -4,6 +4,21 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
+import { LimekilnRoad, ROAD_WIDTH } from './limekiln.js';
+import { buildCanyon, createSky } from './canyon.js';
+import { buildRoadside } from './roadside.js';
+
+// Load with the page so the first frame and restarts use the same local scans.
+function loadScan(name) {
+    if (typeof Image === 'undefined') return null;
+    const image = new Image();
+    image.src = new URL('../assets/terrain/' + name + '.webp', import.meta.url).href;
+    return image;
+}
+
+const asphalt = loadScan('asphalt_02');
+const forestFloor = loadScan('forest_floor');
+
 export class LevelManager {
     constructor(scene, camera, renderer, isMobile = false, options = {}) {
         this.scene = scene;
@@ -158,9 +173,11 @@ export class LevelManager {
     }
     
     clearLevel() {
+        this.mist = null;
         this.levelObjects.forEach(obj => {
             if (typeof obj.traverse === 'function') {
                 obj.traverse(child => {
+                    if (child.isInstancedMesh) child.dispose();
                     if (child.geometry) child.geometry.dispose();
                     if (child.material) {
                         if (Array.isArray(child.material)) {
@@ -215,6 +232,7 @@ export class LevelManager {
 
     updateWeather(deltaTime) {
         this.weatherTime += deltaTime;
+        if (this.mist) this.mist.position.x = Math.sin(this.weatherTime * 0.13) * 2.8;
 
         if (this.weatherTransition) {
             const transition = this.weatherTransition;
@@ -253,26 +271,10 @@ export class LevelManager {
     
     // ==================== ALMA BRIDGE ROAD CURVE (same for all 3 levels) ====================
     createAlmaBridgeRoadCurve() {
-        const roadLength = 300;
-        // S-curves matching Alma Bridge Rd near Lexington Reservoir from the map
-        const curvePoints = [
-            new THREE.Vector3(-15, 0, -roadLength / 2),
-            new THREE.Vector3(-8,  0, -roadLength / 2 + 30),
-            new THREE.Vector3(2,   0, -roadLength / 2 + 60),
-            new THREE.Vector3(10,  0, -roadLength / 2 + 90),
-            new THREE.Vector3(6,   0, -roadLength / 2 + 120),
-            new THREE.Vector3(-2,  0, -roadLength / 2 + 150),
-            new THREE.Vector3(-8,  0, -roadLength / 2 + 180),
-            new THREE.Vector3(-4,  0, -roadLength / 2 + 210),
-            new THREE.Vector3(5,   0, -roadLength / 2 + 240),
-            new THREE.Vector3(12,  0, -roadLength / 2 + 270),
-            new THREE.Vector3(8,   0, roadLength / 2),
-        ];
-        this.roadCurve = new THREE.CatmullRomCurve3(curvePoints);
-        this.roadCurve.tension = 0.4;
+        this.roadCurve = new LimekilnRoad();
         return this.roadCurve;
     }
-    
+
     createRibbonGeometry(curve, width, segments = 200) {
         const vertices = [];
         const indices = [];
@@ -280,8 +282,8 @@ export class LevelManager {
         
         for (let i = 0; i <= segments; i++) {
             const t = i / segments;
-            const point = curve.getPoint(t);
-            const tangent = curve.getTangent(t);
+            const point = curve.getPointAt(t);
+            const tangent = curve.getTangentAt(t);
             const normal = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
             
             const leftPoint = point.clone().add(normal.clone().multiplyScalar(-width / 2));
@@ -373,107 +375,50 @@ export class LevelManager {
         canvas.width = w;
         canvas.height = h;
         const ctx = canvas.getContext('2d');
-        const img = ctx.createImageData(w, h);
+        const hasAsphalt = !!asphalt?.naturalWidth;
+        if (hasAsphalt) {
+            for (let row = 0; row < 4; row++) {
+                for (let col = 0; col < 2; col++) {
+                    ctx.drawImage(asphalt, col * w / 2, row * w / 2, w / 2, w / 2);
+                }
+            }
+        }
+        const img = ctx.getImageData(0, 0, w, h);
         const pixels = img.data;
         const heightField = diffuseOnly ? null : new Float32Array(w * h);
         const roughField = diffuseOnly ? null : new Uint8Array(w * h);
-
-        const base = wetness > 0 ? 18 : 26;
         for (let y = 0; y < h; y++) {
-            const uRow = y * w;
-            const wy = (y / h) * Math.PI * 2;
+            const v = y / h * 2 * Math.PI;
             for (let x = 0; x < w; x++) {
-                const u = x / w;
-                let n = Math.imul(x + 17, 374761393) ^ Math.imul(y + 31, 668265263);
-                n = Math.imul(n ^ (n >>> 13), 1274126177);
-                const fine = ((n ^ (n >>> 16)) & 255) / 255;
-
-                const cx = x >> 2;
-                const cy = y >> 2;
-                let cn = Math.imul(cx + 5, 1103515245) ^ Math.imul(cy + 11, 12345);
-                cn = Math.imul(cn ^ (cn >>> 13), 1597334677);
-                const coarse = ((cn ^ (cn >>> 16)) & 255) / 255;
-
-                const tireBand = (
-                    (u > 0.145 && u < 0.24) ||
-                    (u > 0.26 && u < 0.355) ||
-                    (u > 0.645 && u < 0.74) ||
-                    (u > 0.76 && u < 0.855)
-                ) ? 1 : 0;
-
-                const speckle = (fine - 0.5) * 26 + (coarse - 0.5) * 14;
-                const trackShade = tireBand ? -5 : 0;
-                const dampWave = wetness > 0
-                    ? Math.max(0, Math.sin(u * 12 + Math.sin(wy * 2) * 1.4) * Math.cos(wy * 3 + u * 5))
-                    : 0;
-                const g = Math.max(6, Math.min(255, base + speckle + trackShade - dampWave * 5));
-
-                const idx = (uRow + x) * 4;
-                pixels[idx] = g | 0;
-                pixels[idx + 1] = g | 0;
-                pixels[idx + 2] = Math.min(255, (g + 2 + dampWave * 6) | 0);
-                pixels[idx + 3] = 255;
-
+                const i = y * w + x;
+                const u = Math.abs(x / w - 0.5) * ROAD_WIDTH;
+                const grain = Math.random() - 0.5;
+                const stone = (hasAsphalt ? pixels[i * 4] : 90) + grain * 26;
+                const track = Math.exp(-14 * (Math.abs(u - ROAD_WIDTH / 4) - 0.82) ** 2);
+                const damp = Math.max(0, Math.sin(4 * u + Math.sin(v * 3)) * Math.cos(v * 2 + u));
+                const g = stone * (0.92 - 0.09 * track - 0.18 * wetness - 0.12 * damp);
+                const wear = THREE.MathUtils.clamp((stone - 42) / 70 + grain * 0.3, 0, 1);
+                const yellow = Math.abs(u - 0.117) < 0.053;
+                const white = Math.abs(u - 3.48) < 0.048;
+                const paint = yellow ? wear : (white ? wear * 0.58 : 0);
+                pixels[i * 4] = g + paint * (224 - g);
+                pixels[i * 4 + 1] = g + paint * ((yellow ? 161 : 220) - g);
+                pixels[i * 4 + 2] = g + paint * ((yellow ? 24 : 206) - g);
+                pixels[i * 4 + 3] = 255;
                 if (!diffuseOnly) {
-                    const i = uRow + x;
-                    heightField[i] = fine * 0.65 + coarse * 0.35 - tireBand * 0.15;
-                    const baseRough = wetness > 0
-                        ? (205 - dampWave * 145 - tireBand * 25 - fine * 20)
-                        : (230 - tireBand * 30 - (1 - fine) * 25);
-                    roughField[i] = Math.max(25, Math.min(250, baseRough));
+                    // DataTexture rows run in the opposite direction to CanvasTexture.
+                    const j = (h - 1 - y) * w + x;
+                    heightField[j] = stone / 255 + paint * 0.04;
+                    roughField[j] = 230 - track * 36 - damp * 84 - wetness * 60 + grain * 28;
                 }
             }
         }
         ctx.putImageData(img, 0, 0);
-
-        ctx.save();
-        ctx.scale(scale, scale);
-
-        ctx.strokeStyle = 'rgba(0,0,0,0.42)';
-        ctx.lineWidth = 2;
-        for (let i = 0; i < 6; i++) {
-            ctx.beginPath();
-            let x = Math.random() * 512;
-            ctx.moveTo(x, Math.random() * 1024);
-            for (let s = 0; s < 6; s++) {
-                x += (Math.random() - 0.5) * 50;
-                ctx.lineTo(x, Math.random() * 1024);
-            }
-            ctx.stroke();
-        }
-
-        const edgeU = (0.5 / 12) * 512;
-        const lineW = Math.max(3, (0.15 / 12) * 512);
-        ctx.fillStyle = wetness > 0 ? 'rgba(220,220,215,0.92)' : 'rgba(240,240,235,0.96)';
-        ctx.fillRect(edgeU - lineW / 2, 0, lineW, 1024);
-        ctx.fillRect(512 - edgeU - lineW / 2, 0, lineW, 1024);
-
-        const dashW = Math.max(4, (0.15 / 12) * 512);
-        ctx.fillStyle = wetness > 0 ? 'rgba(210,170,30,0.88)' : 'rgba(255,208,0,0.96)';
-        ctx.fillRect(256 - dashW / 2, 0, dashW, 512);
-
-        ctx.fillStyle = wetness > 0 ? 'rgba(80,95,110,0.16)' : 'rgba(110,110,105,0.12)';
-        ctx.fillRect(172, 0, 36, 1024);
-        ctx.fillStyle = 'rgba(0,0,0,0.12)';
-        ctx.fillRect(84, 240, 16, 380);
-        ctx.fillRect(410, 700, 14, 250);
-        ctx.strokeStyle = 'rgba(210,210,200,0.18)';
-        ctx.lineWidth = 1.5;
-        for (let i = 0; i < 4; i++) {
-            const y = 110 + i * 210;
-            ctx.beginPath();
-            ctx.moveTo(50, y);
-            ctx.lineTo(130, y + 8);
-            ctx.lineTo(200, y - 4);
-            ctx.stroke();
-        }
-        ctx.restore();
-
-        const map = this.configureTexture(new THREE.CanvasTexture(canvas), 1, 20, true);
+        const map = this.configureTexture(new THREE.CanvasTexture(canvas), 1, 28, true);
         if (diffuseOnly) return { map };
 
-        const normalMap = this.createNormalMapFromHeight(heightField, w, h, 2.2, 1, 20);
-        const roughnessMap = this.createRoughnessMapFromData(roughField, w, h, 1, 20);
+        const normalMap = this.createNormalMapFromHeight(heightField, w, h, 1.65, 1, 28);
+        const roughnessMap = this.createRoughnessMapFromData(roughField, w, h, 1, 28);
         return { map, normalMap, roughnessMap };
     }
 
@@ -488,71 +433,29 @@ export class LevelManager {
         canvas.width = size;
         canvas.height = size;
         const ctx = canvas.getContext('2d');
-        const img = ctx.createImageData(size, size);
-        const pixels = img.data;
-        const heightField = diffuseOnly ? null : new Float32Array(size * size);
-        const roughField = diffuseOnly ? null : new Uint8Array(size * size);
-
-        for (let y = 0; y < size; y++) {
-            const row = y * size;
-            for (let x = 0; x < size; x++) {
-                let n = Math.imul(x + 29, 374761393) ^ Math.imul(y + 47, 668265263);
-                n = Math.imul(n ^ (n >>> 13), 1274126177);
-                const fine = ((n ^ (n >>> 16)) & 255) / 255;
-
-                const cx = x >> 3;
-                const cy = y >> 3;
-                let cn = Math.imul(cx + 13, 1103515245) ^ Math.imul(cy + 7, 12345);
-                cn = Math.imul(cn ^ (cn >>> 13), 1597334677);
-                const clump = ((cn ^ (cn >>> 16)) & 255) / 255;
-
-                const idx = (row + x) * 4;
-                pixels[idx] = (8 + fine * 10 + clump * 6) | 0;
-                pixels[idx + 1] = (16 + fine * 16 + clump * 14) | 0;
-                pixels[idx + 2] = (7 + fine * 8 + clump * 5) | 0;
-                pixels[idx + 3] = 255;
-
-                if (!diffuseOnly) {
-                    const i = row + x;
-                    heightField[i] = fine * 0.55 + clump * 0.45;
-                    roughField[i] = (205 + (1 - clump) * 40) | 0;
-                }
-            }
+        const hasFloor = !!forestFloor?.naturalWidth;
+        if (hasFloor) ctx.drawImage(forestFloor, 0, 0, size, size);
+        const img = ctx.getImageData(0, 0, size, size);
+        const height = new Float32Array(size * size);
+        const rough = new Uint8Array(size * size);
+        for (let i = 0; i < height.length; i++) {
+            const grain = (Math.random() - 0.5) * 35;
+            const g = (hasFloor ? img.data[i * 4 + 1] : 110) + grain;
+            img.data[i * 4] = g * 1.08;
+            img.data[i * 4 + 1] = g * 0.95;
+            img.data[i * 4 + 2] = g * 0.73;
+            img.data[i * 4 + 3] = 255;
+            const j = (size - 1 - Math.floor(i / size)) * size + i % size;
+            height[j] = g / 255;
+            rough[j] = 245 - g * 0.3;
         }
         ctx.putImageData(img, 0, 0);
-
-        ctx.save();
-        ctx.scale(scale, scale);
-
-        const clumpCount = 1200 * scale;
-        for (let i = 0; i < clumpCount; i++) {
-            const g = 14 + Math.random() * 24;
-            ctx.fillStyle = `rgba(${(g * 0.5) | 0},${g | 0},${(g * 0.42) | 0},${0.22 + Math.random() * 0.42})`;
-            const r = 2 + Math.random() * 8;
-            ctx.beginPath();
-            ctx.arc(Math.random() * 512, Math.random() * 512, r, 0, Math.PI * 2);
-            ctx.fill();
-        }
-
-        ctx.strokeStyle = 'rgba(42,74,34,0.65)';
-        ctx.lineWidth = 1.1;
-        const bladeCount = 1800 * scale;
-        for (let i = 0; i < bladeCount; i++) {
-            const x = Math.random() * 512;
-            const y = Math.random() * 512;
-            ctx.beginPath();
-            ctx.moveTo(x, y);
-            ctx.lineTo(x + (Math.random() - 0.5) * 4.5, y - 3 - Math.random() * 6);
-            ctx.stroke();
-        }
-        ctx.restore();
-
-        const map = this.configureTexture(new THREE.CanvasTexture(canvas), 8, 30, true);
+        const map = this.configureTexture(new THREE.CanvasTexture(canvas));
         if (diffuseOnly) return { map };
-
-        const normalMap = this.createNormalMapFromHeight(heightField, size, size, 2.4, 8, 30);
-        const roughnessMap = this.createRoughnessMapFromData(roughField, size, size, 8, 30);
-        return { map, normalMap, roughnessMap };
+        return {
+            map, normalMap: this.createNormalMapFromHeight(height, size, size, 1.7),
+            roughnessMap: this.createRoughnessMapFromData(rough, size, size)
+        };
     }
 
     createGrassTexture() {
@@ -617,11 +520,11 @@ export class LevelManager {
         }
         ctx.restore();
 
-        const map = this.configureTexture(new THREE.CanvasTexture(canvas), 12, 2, true);
+        const map = this.configureTexture(new THREE.CanvasTexture(canvas), 2, 2, true);
         if (diffuseOnly) return { map };
 
-        const normalMap = this.createNormalMapFromHeight(heightField, size, size, 3.0, 12, 2);
-        const roughnessMap = this.createRoughnessMapFromData(roughField, size, size, 12, 2);
+        const normalMap = this.createNormalMapFromHeight(heightField, size, size, 3.0, 2, 2);
+        const roughnessMap = this.createRoughnessMapFromData(roughField, size, size, 2, 2);
         this._rockPBR = { map, normalMap, roughnessMap };
         return this._rockPBR;
     }
@@ -663,31 +566,6 @@ export class LevelManager {
         const map = this.configureTexture(new THREE.CanvasTexture(canvas), 2, 4, true);
         const normalMap = this.createNormalMapFromHeight(heightField, size, size, 2.8, 2, 4);
         return { map, normalMap };
-    }
-
-    createFoliagePBR() {
-        const size = 512;
-        const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d');
-        ctx.fillStyle = '#d4dcd4';
-        ctx.fillRect(0, 0, size, size);
-
-        for (let i = 0; i < 3600; i++) {
-            const x = Math.random() * size;
-            const y = Math.random() * size;
-            const shade = 165 + ((Math.random() * 85) | 0);
-            ctx.strokeStyle = `rgb(${(shade * 0.88) | 0},${shade},${(shade * 0.86) | 0})`;
-            ctx.lineWidth = 1.2;
-            ctx.beginPath();
-            ctx.moveTo(x, y);
-            ctx.lineTo(x + (Math.random() - 0.5) * 9, y + 5 + Math.random() * 9);
-            ctx.stroke();
-        }
-
-        const map = this.configureTexture(new THREE.CanvasTexture(canvas), 2, 2, true);
-        return { map };
     }
 
     createWaterNormalMap() {
@@ -895,43 +773,6 @@ export class LevelManager {
         return tex;
     }
 
-    createStopSign(x, z, facingAngle = 0) {
-        const group = new THREE.Group();
-        const pole = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.04, 0.04, 2.2, this.highDetail ? 12 : 8),
-            new THREE.MeshStandardMaterial({ color: 0x888888, metalness: 0.6, roughness: 0.3 })
-        );
-        pole.position.y = 1.1;
-        group.add(pole);
-
-        const stopTex = this.getStopSignTexture();
-        const signGeo = new THREE.CircleGeometry(0.36, 8, Math.PI / 8);
-        const signMat = new THREE.MeshStandardMaterial({
-            map: stopTex,
-            emissive: 0x440000,
-            emissiveMap: stopTex,
-            emissiveIntensity: 0.25,
-            roughness: 0.42,
-            metalness: 0.12,
-            side: THREE.DoubleSide
-        });
-        const sign = new THREE.Mesh(signGeo, signMat);
-        sign.position.y = 2.0;
-        group.add(sign);
-
-        const strip = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.045, 0.045, 0.05, this.highDetail ? 12 : 8),
-            new THREE.MeshStandardMaterial({ color: 0xcccccc, metalness: 0.8, roughness: 0.2 })
-        );
-        strip.position.y = 0.3;
-        group.add(strip);
-
-        group.position.set(x, 0, z);
-        group.rotation.y = facingAngle;
-        this.scene.add(group);
-        this.levelObjects.push(group);
-    }
-
     createNewtCrossingSign(x, z, facingAngle = 0) {
         const group = new THREE.Group();
         const pole = new THREE.Mesh(
@@ -987,44 +828,6 @@ export class LevelManager {
         this.levelObjects.push(group);
     }
 
-    placeRoadSigns() {
-        if (!this.roadCurve) return;
-        const roadWidth = 12;
-
-        // Track sign groups so they can be merged into a handful of draw calls
-        const signStart = this.levelObjects.length;
-
-        // Newt crossing signs along road
-        for (let i = 0; i < 6; i++) {
-            const t = 0.1 + (i * 0.15);
-            if (t > 0.95) break;
-            const point = this.roadCurve.getPoint(t);
-            const tangent = this.roadCurve.getTangent(t);
-            const normal = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
-            const facingAngle = Math.atan2(tangent.x, tangent.z);
-            const side = i % 2 === 0 ? -1 : 1;
-            const signPos = point.clone().add(normal.clone().multiplyScalar(side * (roadWidth / 2 + 1.5)));
-            this.createNewtCrossingSign(signPos.x, signPos.z, facingAngle + (side > 0 ? 0 : Math.PI));
-        }
-
-        // Stop signs near road ends
-        const sp = this.roadCurve.getPoint(0.03);
-        const st = this.roadCurve.getTangent(0.03);
-        const sn = new THREE.Vector3(-st.z, 0, st.x).normalize();
-        const sa = Math.atan2(st.x, st.z);
-        const sp1 = sp.clone().add(sn.clone().multiplyScalar(roadWidth / 2 + 1.5));
-        this.createStopSign(sp1.x, sp1.z, sa);
-
-        const ep = this.roadCurve.getPoint(0.97);
-        const et = this.roadCurve.getTangent(0.97);
-        const en = new THREE.Vector3(-et.z, 0, et.x).normalize();
-        const ea = Math.atan2(et.x, et.z);
-        const sp2 = ep.clone().add(en.clone().multiplyScalar(-roadWidth / 2 - 1.5));
-        this.createStopSign(sp2.x, sp2.z, ea + Math.PI);
-
-        this.mergeStaticObjects(this.levelObjects.splice(signStart));
-    }
-
     // Merge a set of static groups/meshes into one mesh per material, removing
     // ~90 draw calls worth of road signs down to a small handful.
     mergeStaticObjects(objects) {
@@ -1067,6 +870,7 @@ export class LevelManager {
             if (!merged) return;
             usedMaterials.add(material);
             const mesh = new THREE.Mesh(merged, material);
+            mesh.castShadow = this.highDetail;
             this.scene.add(mesh);
             this.levelObjects.push(mesh);
         });
@@ -1079,11 +883,10 @@ export class LevelManager {
     
     // ==================== SHARED ROAD CREATION ====================
     createRoad(wetness = 0) {
-        const roadWidth = 12;
+        const roadWidth = ROAD_WIDTH;
         this.createAlmaBridgeRoadCurve();
-        this.precomputeRoadData();
 
-        const roadGeometry = this.createRibbonGeometry(this.roadCurve, roadWidth, this.highDetail ? 400 : 250);
+        const roadGeometry = this.createRibbonGeometry(this.roadCurve, roadWidth, this.highDetail ? 500 : 320);
         const asphaltPBR = this.createAsphaltPBR(wetness);
         const usePhysical = this.highDetail || wetness > 0;
         const roadOptions = {
@@ -1110,403 +913,12 @@ export class LevelManager {
         this.scene.add(road);
         this.levelObjects.push(road);
 
-        this.createRoadReflectors(roadWidth);
-        this.createDelineatorPosts(roadWidth);
-        this.createRoadsideDecals();
-
-        const roadLength = 300;
-        this.roadBounds = {
-            minX: -40,
-            maxX: 35,
-            minZ: -roadLength / 2 + 10,
-            maxZ: roadLength / 2 - 10
-        };
+        this.roadBounds = this.roadCurve;
         this.dangerZones = { bear: -12, mountainLion: 14 };
+        buildCanyon(this);
+        buildRoadside(this);
     }
 
-    // A few shared, low-poly roadside props provide scale and navigation cues.
-    // Instancing keeps this to two draw calls and they are reused every level.
-    createRoadsideDecals() {
-        const count = this.getScaledCount(10);
-        const geo = new THREE.BoxGeometry(0.08, 0.7, 0.35);
-        const mat = new THREE.MeshStandardMaterial({
-            color: 0xd85b27,
-            emissive: 0x481508,
-            emissiveIntensity: 0.45,
-            roughness: 0.75
-        });
-        const mesh = new THREE.InstancedMesh(geo, mat, count);
-        const matrix = new THREE.Matrix4();
-        const pos = new THREE.Vector3();
-        const quat = new THREE.Quaternion();
-        const scale = new THREE.Vector3(1, 1, 1);
-        for (let i = 0; i < count; i++) {
-            const data = this.getRoadDataAtT(0.05 + (i / count) * 0.9);
-            pos.copy(data.point).addScaledVector(data.normal, 7.2 + (i % 2) * 0.6);
-            pos.y = 0.35;
-            quat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(data.tangent.x, data.tangent.z));
-            matrix.compose(pos, quat, scale);
-            mesh.setMatrixAt(i, matrix);
-        }
-        mesh.instanceMatrix.needsUpdate = true;
-        this.scene.add(mesh);
-        this.levelObjects.push(mesh);
-    }
-
-    // Raised pavement markers ("Botts' dots") along both edge lines — they catch
-    // the flashlight/headlights and make the night road readable. One instanced
-    // mesh for the whole road => a single draw call.
-    createRoadReflectors(roadWidth) {
-        const spacing = 0.025; // ~7.5m along the curve
-        const count = Math.floor(1 / spacing) * 2;
-        const geo = new THREE.BoxGeometry(0.1, 0.025, 0.1);
-        const mat = new THREE.MeshStandardMaterial({
-            color: 0xbbbbbb,
-            roughness: 0.15,
-            metalness: 0.9,
-            emissive: 0x2a2a22,
-            emissiveIntensity: 0.6
-        });
-        const mesh = new THREE.InstancedMesh(geo, mat, count);
-        mesh.receiveShadow = false;
-
-        const matrix = this._scratchMatrix;
-        const quat = this._scratchQuat.identity();
-        const scale = this._scratchScale.set(1, 1, 1);
-        const pos = this._scratchPos;
-
-        let idx = 0;
-        for (let side = -1; side <= 1 && idx < count; side += 2) {
-            for (let i = 0; i < count / 2 && idx < count; i++) {
-                const t = i * spacing;
-                if (t > 1) break;
-                const data = this.getRoadDataAtT(t);
-                pos.copy(data.point).addScaledVector(data.normal, side * (roadWidth / 2 - 0.9));
-                pos.y = 0.02;
-                matrix.compose(pos, quat, scale);
-                mesh.setMatrixAt(idx++, matrix);
-            }
-        }
-        mesh.count = idx;
-        mesh.instanceMatrix.needsUpdate = true;
-        this.scene.add(mesh);
-        this.levelObjects.push(mesh);
-    }
-
-    // White delineator posts with amber reflectors along the road edge — a
-    // classic mountain-road cue, and a strong depth cue at night.
-    createDelineatorPosts(roadWidth) {
-        const spacing = 0.04; // ~12m
-        const count = Math.floor(1 / spacing);
-
-        const postGeo = new THREE.BoxGeometry(0.09, 1.0, 0.09);
-        postGeo.translate(0, 0.5, 0);
-        const postMat = new THREE.MeshStandardMaterial({ color: 0x888888, roughness: 0.6, metalness: 0.2 });
-        const posts = new THREE.InstancedMesh(postGeo, postMat, count);
-
-        const capGeo = new THREE.BoxGeometry(0.11, 0.14, 0.04);
-        capGeo.translate(0, 0.88, 0);
-        const capMat = new THREE.MeshStandardMaterial({
-            color: 0xcc8833,
-            emissive: 0xcc7722,
-            emissiveIntensity: 0.55,
-            roughness: 0.2,
-            metalness: 0.6
-        });
-        const caps = new THREE.InstancedMesh(capGeo, capMat, count);
-
-        const matrix = this._scratchMatrix;
-        const quat = this._scratchQuat;
-        const euler = this._scratchEuler;
-        const scale = this._scratchScale.set(1, 1, 1);
-        const pos = this._scratchPos;
-
-        let idx = 0;
-        for (let i = 0; i < count; i++) {
-            const t = 0.02 + i * spacing;
-            if (t > 0.98) break;
-            const data = this.getRoadDataAtT(t);
-            pos.copy(data.point).addScaledVector(data.normal, roadWidth / 2 + 1.2);
-            pos.y = 0;
-            euler.set(0, Math.atan2(data.tangent.x, data.tangent.z), 0);
-            quat.setFromEuler(euler);
-            matrix.compose(pos, quat, scale);
-            posts.setMatrixAt(idx, matrix);
-            caps.setMatrixAt(idx, matrix);
-            idx++;
-        }
-        posts.count = idx;
-        caps.count = idx;
-        posts.instanceMatrix.needsUpdate = true;
-        caps.instanceMatrix.needsUpdate = true;
-        this.scene.add(posts, caps);
-        this.levelObjects.push(posts, caps);
-    }
-
-    // O(1) lookup by curve parameter using the precomputed road table.
-    getRoadDataAtT(t) {
-        const data = this.precomputedRoadData;
-        if (!data || data.length === 0) {
-            return this.getRoadDataAtZ(0);
-        }
-        const idx = Math.max(0, Math.min(data.length - 1, Math.round(t * (data.length - 1))));
-        return data[idx];
-    }
-    
-    // ==================== SHARED ENVIRONMENT ====================
-    createGrass(color = 0x0a1a0a) {
-        const grassGeo = new THREE.PlaneGeometry(80, 300);
-        const grassPBR = this.createGrassPBR();
-        const grassMat = new THREE.MeshStandardMaterial({
-            map: grassPBR.map,
-            normalMap: grassPBR.normalMap,
-            normalScale: new THREE.Vector2(0.6, 0.6),
-            roughnessMap: grassPBR.roughnessMap,
-            color: color,
-            roughness: 0.98
-        });
-
-        const leftGrass = new THREE.Mesh(grassGeo, grassMat);
-        leftGrass.rotation.x = -Math.PI / 2;
-        leftGrass.position.set(-45, -0.01, 0);
-        leftGrass.receiveShadow = this.highDetail;
-        this.scene.add(leftGrass);
-        this.levelObjects.push(leftGrass);
-
-        const rightGrass = new THREE.Mesh(grassGeo, grassMat);
-        rightGrass.rotation.x = -Math.PI / 2;
-        rightGrass.position.set(45, -0.01, 0);
-        rightGrass.receiveShadow = this.highDetail;
-        this.scene.add(rightGrass);
-        this.levelObjects.push(rightGrass);
-    }
-
-    createEnvironmentLayers() {
-        const rockCount = this.getScaledCount(22);
-        const rockGeo = new THREE.DodecahedronGeometry(1, this.highDetail ? 2 : 0);
-        const rockPBR = this.createRockPBR();
-        const rockMat = new THREE.MeshStandardMaterial({
-            color: 0xffffff,
-            map: rockPBR.map,
-            normalMap: rockPBR.normalMap,
-            normalScale: new THREE.Vector2(0.8, 0.8),
-            roughness: 0.92,
-            metalness: 0.04
-        });
-        const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
-        rocks.castShadow = this.highDetail;
-        rocks.receiveShadow = this.highDetail;
-
-        const matrix = this._scratchMatrix;
-        const quat = this._scratchQuat;
-        const euler = this._scratchEuler;
-        const pos = this._scratchPos;
-        const scale = this._scratchScale;
-        const color = new THREE.Color();
-
-        for (let i = 0; i < rockCount; i++) {
-            const data = this.getRoadDataAtT((i + 0.5) / rockCount);
-            pos.copy(data.point).addScaledVector(data.normal, 10 + Math.random() * 8);
-            pos.y = 0.25 + Math.random() * 0.35;
-            euler.set(Math.random() * 0.35, Math.random() * Math.PI, Math.random() * 0.25);
-            quat.setFromEuler(euler);
-            scale.set(0.7 + Math.random() * 1.4, 0.45 + Math.random() * 0.8, 0.8 + Math.random() * 1.8);
-            matrix.compose(pos, quat, scale);
-            rocks.setMatrixAt(i, matrix);
-            const shade = 0.045 + Math.random() * 0.035;
-            color.setRGB(shade, shade * 0.95, shade * 0.9);
-            rocks.setColorAt(i, color);
-        }
-        rocks.instanceMatrix.needsUpdate = true;
-        if (rocks.instanceColor) rocks.instanceColor.needsUpdate = true;
-
-        const ridgeCount = this.getScaledCount(12);
-        const ridgeGeo = new THREE.ConeGeometry(1, 1, this.highDetail ? 8 : 6);
-        const ridgeMat = new THREE.MeshStandardMaterial({
-            color: this.currentLevel === 2 ? 0x100912 : 0x05080c,
-            roughness: 1,
-            flatShading: true
-        });
-        const ridges = new THREE.InstancedMesh(ridgeGeo, ridgeMat, ridgeCount);
-        for (let i = 0; i < ridgeCount; i++) {
-            const data = this.getRoadDataAtT((i + 0.5) / ridgeCount);
-            pos.copy(data.point).addScaledVector(data.normal, 50 + Math.random() * 35);
-            const height = 14 + Math.random() * 18;
-            pos.y = -10 + height * 0.5;
-            quat.identity();
-            scale.set(8 + Math.random() * 10, height, 8 + Math.random() * 9);
-            matrix.compose(pos, quat, scale);
-            ridges.setMatrixAt(i, matrix);
-        }
-        ridges.instanceMatrix.needsUpdate = true;
-
-        // A second, very distant tree-line silhouette makes the road feel less
-        // like a corridor. Flat cones are enough at this distance.
-        const silhouetteCount = this.getScaledCount(18);
-        const silhouetteGeo = new THREE.ConeGeometry(1, 1, this.highDetail ? 7 : 5);
-        const silhouetteMat = new THREE.MeshBasicMaterial({
-            color: this.currentLevel === 2 ? 0x1b1020 : 0x080d16,
-            fog: true
-        });
-        const silhouettes = new THREE.InstancedMesh(silhouetteGeo, silhouetteMat, silhouetteCount);
-        for (let i = 0; i < silhouetteCount; i++) {
-            const data = this.getRoadDataAtT((i + 0.5) / silhouetteCount);
-            pos.copy(data.point).addScaledVector(data.normal, 72 + (i % 3) * 8);
-            const height = 10 + (i % 5) * 2.5;
-            pos.y = height * 0.5 - 3;
-            scale.set(7 + (i % 4), height, 7 + (i % 3));
-            matrix.compose(pos, quat.identity(), scale);
-            silhouettes.setMatrixAt(i, matrix);
-        }
-        silhouettes.instanceMatrix.needsUpdate = true;
-
-        this.scene.add(rocks, ridges, silhouettes);
-        this.levelObjects.push(rocks, ridges, silhouettes);
-    }
-
-    createTrees(count, side) {
-        count = this.getScaledCount(count);
-        const trunkGeo = new THREE.CylinderGeometry(0.28, 0.52, 1, this.highDetail ? 12 : 6);
-        const barkPBR = this.highDetail ? this.createBarkPBR() : null;
-        const trunkMat = new THREE.MeshStandardMaterial({
-            color: barkPBR ? 0x6b5848 : 0x1a1510,
-            map: barkPBR ? barkPBR.map : null,
-            normalMap: barkPBR ? barkPBR.normalMap : null,
-            normalScale: new THREE.Vector2(0.9, 0.9),
-            roughness: 0.96
-        });
-        const trunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, count);
-        trunkMesh.castShadow = this.highDetail;
-        trunkMesh.receiveShadow = this.highDetail;
-
-        const foliageGeo = new THREE.ConeGeometry(1, 1, this.highDetail ? 14 : 8);
-        const foliagePBR = this.highDetail ? this.createFoliagePBR() : null;
-        const foliageMat = new THREE.MeshStandardMaterial({
-            color: 0xffffff,
-            map: foliagePBR ? foliagePBR.map : null,
-            roughness: 0.94
-        });
-        const foliageMesh = new THREE.InstancedMesh(foliageGeo, foliageMat, count);
-        foliageMesh.castShadow = this.highDetail;
-        foliageMesh.receiveShadow = this.highDetail;
-        const foliageMidMesh = this.highDetail ? new THREE.InstancedMesh(foliageGeo, foliageMat, count) : null;
-        if (foliageMidMesh) {
-            foliageMidMesh.castShadow = true;
-            foliageMidMesh.receiveShadow = true;
-        }
-        const foliageTopMesh = new THREE.InstancedMesh(foliageGeo, foliageMat, count);
-        foliageTopMesh.castShadow = this.highDetail;
-        foliageTopMesh.receiveShadow = this.highDetail;
-
-        const matrix = new THREE.Matrix4();
-        const position = new THREE.Vector3();
-        const quaternion = new THREE.Quaternion();
-        const scale = new THREE.Vector3();
-        const color = new THREE.Color();
-
-        for (let i = 0; i < count; i++) {
-            const x = side * (20 + Math.random() * 35);
-            const z = (Math.random() - 0.5) * 280;
-            const height = 5 + Math.random() * 10;
-            const trunkH = height * 0.4;
-            const radius = 2 + Math.random() * 3;
-
-            position.set(x, trunkH / 2, z);
-            quaternion.identity();
-            scale.set(1, trunkH, 1);
-            matrix.compose(position, quaternion, scale);
-            trunkMesh.setMatrixAt(i, matrix);
-
-            position.set(x, trunkH + height * 0.25, z);
-            scale.set(radius, height * 0.5, radius);
-            matrix.compose(position, quaternion, scale);
-            foliageMesh.setMatrixAt(i, matrix);
-
-            if (foliageMidMesh) {
-                position.set(x, trunkH + height * 0.46, z);
-                scale.set(radius * 0.8, height * 0.45, radius * 0.8);
-                matrix.compose(position, quaternion, scale);
-                foliageMidMesh.setMatrixAt(i, matrix);
-            }
-
-            position.set(x, trunkH + height * 0.66, z);
-            scale.set(radius * 0.58, height * 0.42, radius * 0.58);
-            matrix.compose(position, quaternion, scale);
-            foliageTopMesh.setMatrixAt(i, matrix);
-
-            const g = 0.55 + Math.random() * 0.7;
-            color.setRGB(0.04 * g, 0.10 * g, 0.045 * g);
-            foliageMesh.setColorAt(i, color);
-            if (foliageMidMesh) {
-                color.multiplyScalar(1.08);
-                foliageMidMesh.setColorAt(i, color);
-            }
-            color.multiplyScalar(1.12);
-            foliageTopMesh.setColorAt(i, color);
-        }
-        trunkMesh.instanceMatrix.needsUpdate = true;
-        foliageMesh.instanceMatrix.needsUpdate = true;
-        foliageTopMesh.instanceMatrix.needsUpdate = true;
-        if (foliageMesh.instanceColor) foliageMesh.instanceColor.needsUpdate = true;
-        if (foliageTopMesh.instanceColor) foliageTopMesh.instanceColor.needsUpdate = true;
-        if (foliageMidMesh) {
-            foliageMidMesh.instanceMatrix.needsUpdate = true;
-            if (foliageMidMesh.instanceColor) foliageMidMesh.instanceColor.needsUpdate = true;
-            this.scene.add(trunkMesh, foliageMesh, foliageMidMesh, foliageTopMesh);
-            this.levelObjects.push(trunkMesh, foliageMesh, foliageMidMesh, foliageTopMesh);
-        } else {
-            this.scene.add(trunkMesh, foliageMesh, foliageTopMesh);
-            this.levelObjects.push(trunkMesh, foliageMesh, foliageTopMesh);
-        }
-    }
-
-    // All ferns rendered as ONE instanced mesh (was ~200 separate meshes).
-    createUnderbrush(count = 60) {
-        count = this.getScaledCount(count);
-        const frondsPerFern = 4;
-        const total = count * frondsPerFern;
-
-        const frondGeo = new THREE.ConeGeometry(0.3, 1.2, this.highDetail ? 6 : 4);
-        frondGeo.translate(0, 0.5, 0); // pivot at frond base
-        const frondMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
-        const mesh = new THREE.InstancedMesh(frondGeo, frondMat, total);
-        mesh.castShadow = this.highDetail;
-
-        const matrix = new THREE.Matrix4();
-        const position = new THREE.Vector3();
-        const quaternion = new THREE.Quaternion();
-        const euler = new THREE.Euler();
-        const scale = new THREE.Vector3();
-        const color = new THREE.Color();
-
-        let idx = 0;
-        for (let i = 0; i < count; i++) {
-            const x = -(15 + Math.random() * 30);
-            const z = (Math.random() - 0.5) * 260;
-            const fernScale = 0.5 + Math.random() * 0.3;
-            const g = 0.8 + Math.random() * 0.5;
-
-            for (let f = 0; f < frondsPerFern; f++) {
-                position.set(x, 0, z);
-                euler.set(-0.35 - Math.random() * 0.35, (f / frondsPerFern) * Math.PI * 2 + Math.random() * 0.4, 0, 'YXZ');
-                quaternion.setFromEuler(euler);
-                scale.setScalar(fernScale);
-                matrix.compose(position, quaternion, scale);
-                mesh.setMatrixAt(idx, matrix);
-                color.setRGB(0.10 * g, 0.23 * g, 0.10 * g);
-                mesh.setColorAt(idx, color);
-                idx++;
-            }
-        }
-        mesh.count = idx;
-        mesh.instanceMatrix.needsUpdate = true;
-        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-        this.scene.add(mesh);
-        this.levelObjects.push(mesh);
-    }
-
-    // Moths rendered as 3 instanced meshes total (bodies + 2 wings) instead of
-    // ~45 individual meshes; wings still flap by updating instance matrices.
     createMoths(count = 15) {
         count = this.getScaledCount(count);
 
@@ -1528,12 +940,10 @@ export class LevelManager {
         this.levelObjects.push(this.mothBodies, this.mothLeftWings, this.mothRightWings);
 
         for (let i = 0; i < count; i++) {
-            const x = (Math.random() - 0.5) * 20;
-            const y = 1.5 + Math.random() * 2;
-            const z = (Math.random() - 0.5) * 260;
+            const road = this.roadCurve;
             this.moths.push({
                 index: i,
-                basePos: new THREE.Vector3(x, y, z),
+                basePos: road.offset(THREE.MathUtils.randFloat(road.start, road.end), Math.random() * 10 - 5, 1.5 + Math.random() * 2),
                 phase: Math.random() * Math.PI * 2,
                 speed: 2 + Math.random() * 3,
                 radius: 0.3 + Math.random() * 0.5
@@ -1583,11 +993,10 @@ export class LevelManager {
             toadGroup.add(stripe);
 
             const side = Math.random() > 0.5 ? -1 : 1;
-            const startX = side * (7 + Math.random() * 3);
-            const startZ = (Math.random() - 0.5) * 240;
+            const road = this.roadCurve;
+            const home = road ? road.offset(THREE.MathUtils.randFloat(road.start, road.end), side * 4.5) : new THREE.Vector3();
             const direction = Math.random() * Math.PI * 2;
-
-            toadGroup.position.set(startX, 0, startZ);
+            toadGroup.position.copy(home);
             toadGroup.rotation.y = direction;
             this.scene.add(toadGroup);
             this.levelObjects.push(toadGroup);
@@ -1598,83 +1007,9 @@ export class LevelManager {
                 hopFreq: 2 + Math.random() * 2,
                 direction: direction,
                 phase: Math.random() * Math.PI * 2,
-                minZ: -120,
-                maxZ: 120
+                home
             });
         }
-    }
-
-    createSkyGradientTexture(levelNum) {
-        const size = 512;
-        const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d');
-        const grad = ctx.createLinearGradient(0, 0, 0, size);
-        if (levelNum === 2) {
-            grad.addColorStop(0, '#070410');
-            grad.addColorStop(0.42, '#1d1233');
-            grad.addColorStop(0.55, '#592344');
-            grad.addColorStop(0.68, '#9e3a2c');
-            grad.addColorStop(0.85, '#190b18');
-            grad.addColorStop(1, '#09050c');
-        } else if (levelNum === 3) {
-            grad.addColorStop(0, '#03040a');
-            grad.addColorStop(0.48, '#0b1220');
-            grad.addColorStop(0.65, '#152034');
-            grad.addColorStop(1, '#05070c');
-        } else {
-            grad.addColorStop(0, '#040510');
-            grad.addColorStop(0.45, '#0b1026');
-            grad.addColorStop(0.65, '#141d3c');
-            grad.addColorStop(1, '#060812');
-        }
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, size, size);
-
-        if (levelNum === 1) {
-            const mx = size * 0.65;
-            const my = size * 0.24;
-            const moonGlow = ctx.createRadialGradient(mx, my, 4, mx, my, 70);
-            moonGlow.addColorStop(0, 'rgba(235,244,255,0.95)');
-            moonGlow.addColorStop(0.18, 'rgba(180,205,255,0.45)');
-            moonGlow.addColorStop(1, 'rgba(20,30,60,0)');
-            ctx.fillStyle = moonGlow;
-            ctx.fillRect(mx - 70, my - 70, 140, 140);
-        } else if (levelNum === 3) {
-            for (let i = 0; i < 40; i++) {
-                const cx = Math.random() * size;
-                const cy = size * (0.2 + Math.random() * 0.35);
-                const r = 30 + Math.random() * 60;
-                const cGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, r);
-                cGrad.addColorStop(0, 'rgba(24,36,56,0.4)');
-                cGrad.addColorStop(1, 'rgba(8,12,20,0)');
-                ctx.fillStyle = cGrad;
-                ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
-            }
-        }
-
-        const tex = new THREE.CanvasTexture(canvas);
-        tex.colorSpace = THREE.SRGBColorSpace;
-        this._levelTextures.push(tex);
-        return tex;
-    }
-
-    createNightSkyDome(levelNum) {
-        const skyTex = this.createSkyGradientTexture(levelNum);
-        const dome = new THREE.Mesh(
-            new THREE.SphereGeometry(280, 32, 20),
-            new THREE.MeshBasicMaterial({
-                map: skyTex,
-                side: THREE.BackSide,
-                depthWrite: false,
-                fog: false
-            })
-        );
-        dome.userData.isSkyDome = true;
-        this.scene.add(dome);
-        this.levelObjects.push(dome);
-        return dome;
     }
 
     createEnvironmentMap(levelNum) {
@@ -1740,18 +1075,13 @@ export class LevelManager {
     // ==================== LEVEL 1: CLEAR NIGHT ====================
     createLevel1() {
         this.scene.background = new THREE.Color(0x070714);
-        this.scene.fog = new THREE.FogExp2(0x070714, this.highDetail ? 0.008 : 0.012);
+        this.scene.fog = new THREE.FogExp2(0x44596b, 0.017);
 
         this.createEnvironmentMap(1);
-        this.createNightSkyDome(1);
+        createSky(this, 1);
         this.createRoad(0);
-        this.createGrass(0x0a1a0a);
-        this.createEnvironmentLayers();
-        this.createTrees(100, -1);
-        this.createUnderbrush(50);
         this.createWesternToads(6);
         this.createMoths(15);
-        this.placeRoadSigns();
         this.createStars();
         this.createMoonlight(0.3);
 
@@ -1759,7 +1089,7 @@ export class LevelManager {
         this.scene.add(ambient);
         this.levelObjects.push(ambient);
 
-        const hemi = new THREE.HemisphereLight(0x25304d, 0x0c100c, 0.4);
+        const hemi = new THREE.HemisphereLight(0xaccdee, 0x262032, 0.45);
         this.scene.add(hemi);
         this.levelObjects.push(hemi);
     }
@@ -1793,6 +1123,7 @@ export class LevelManager {
             map: this.createStarTexture(),
             vertexColors: true,
             size,
+            fog: false,
             transparent: true,
             opacity,
             alphaTest: 0.01,
@@ -1806,26 +1137,21 @@ export class LevelManager {
     // ==================== LEVEL 2: JUST AFTER SUNSET ====================
     createLevel2() {
         this.scene.background = new THREE.Color(0x0d0714);
-        this.scene.fog = new THREE.FogExp2(0x160b1b, this.highDetail ? 0.012 : 0.017);
+        this.scene.fog = new THREE.FogExp2(0x735666, 0.015);
 
         this.createEnvironmentMap(2);
-        this.createNightSkyDome(2);
+        createSky(this, 2);
         this.createRoad(0);
-        this.createGrass(0x0d1a0d);
-        this.createEnvironmentLayers();
-        this.createTrees(120, -1);
-        this.createUnderbrush(60);
         this.createWesternToads(10);
         this.createMoths(25);
-        this.placeRoadSigns();
-        this.createDuskSky();
+        this.createStars(300, 0.35, 0.8);
         this.createMoonlight(0.15);
 
         const ambient = new THREE.AmbientLight(0x1a1020, 0.35);
         this.scene.add(ambient);
         this.levelObjects.push(ambient);
 
-        const hemi = new THREE.HemisphereLight(0x33203a, 0x0d0f0c, 0.35);
+        const hemi = new THREE.HemisphereLight(0xd8c3dd, 0x301923, 0.48);
         this.scene.add(hemi);
         this.levelObjects.push(hemi);
 
@@ -1835,47 +1161,14 @@ export class LevelManager {
         this.levelObjects.push(horizonLight);
     }
 
-    createDuskSky() {
-        const canvas = document.createElement('canvas');
-        canvas.width = 4;
-        canvas.height = 512;
-        const ctx = canvas.getContext('2d');
-        const grad = ctx.createLinearGradient(0, 512, 0, 0);
-        grad.addColorStop(0, '#3a1622');
-        grad.addColorStop(0.25, '#66284a');
-        grad.addColorStop(0.55, '#2a1a3e');
-        grad.addColorStop(1, '#0a0612');
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, 4, 512);
-        const skyTex = new THREE.CanvasTexture(canvas);
-        skyTex.colorSpace = THREE.SRGBColorSpace;
-        this._levelTextures.push(skyTex);
-
-        const horizon = new THREE.Mesh(
-            new THREE.PlaneGeometry(400, 60),
-            new THREE.MeshBasicMaterial({ map: skyTex, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false, fog: false })
-        );
-        horizon.position.set(-120, 15, 0);
-        horizon.rotation.y = Math.PI / 2;
-        this.scene.add(horizon);
-        this.levelObjects.push(horizon);
-
-        this.createStars(300, 0.45, 0.9);
-    }
-    
     // ==================== LEVEL 3: RAIN & WIND STORM ====================
     createLevel3() {
         this.scene.background = new THREE.Color(0x040409);
-        this.scene.fog = new THREE.FogExp2(0x080b12, this.highDetail ? 0.025 : 0.035);
+        this.scene.fog = new THREE.FogExp2(0x334351, 0.029);
 
         this.createEnvironmentMap(3);
-        this.createNightSkyDome(3);
+        createSky(this, 3);
         this.createRoad(1);
-        this.createGrass(0x0d260d);
-        this.createEnvironmentLayers();
-        this.createTrees(180, -1);
-        this.createUnderbrush(40);
-        this.placeRoadSigns();
         this.createPuddles();
         this.createRain();
         this.createMoonlight(0.12);
@@ -1884,7 +1177,7 @@ export class LevelManager {
         this.scene.add(ambient);
         this.levelObjects.push(ambient);
 
-        const hemi = new THREE.HemisphereLight(0x1d2740, 0x0a0d0a, 0.3);
+        const hemi = new THREE.HemisphereLight(0x8daacc, 0x191724, 0.42);
         this.scene.add(hemi);
         this.levelObjects.push(hemi);
         this.windStrength = 1.0;
@@ -1915,7 +1208,8 @@ export class LevelManager {
         const scale = new THREE.Vector3();
 
         for (let i = 0; i < puddleCount; i++) {
-            pos.set((Math.random() - 0.5) * 12, 0.02, (Math.random() - 0.5) * 280);
+            const road = this.roadCurve;
+            pos.copy(road.offset(THREE.MathUtils.randFloat(road.start, road.end), (Math.random() - 0.5) * 5.6, 0.02));
             scale.set((0.5 + Math.random()) * (0.5 + Math.random() * 1), 1, (0.5 + Math.random()) * (0.6 + Math.random() * 0.4));
             matrix.compose(pos, quat, scale);
             mesh.setMatrixAt(i, matrix);
@@ -1954,8 +1248,8 @@ export class LevelManager {
     }
 
     createMoonlight(intensity = 0.12) {
-        const moonlight = new THREE.DirectionalLight(0x6677bb, intensity);
-        moonlight.position.set(20, 50, 10);
+        const moonlight = new THREE.DirectionalLight(0x96ccff, intensity * 2.2);
+        moonlight.position.set(-11, 15, -48);
         // No shadow casting here: at night the flashlight is the only shadow source
         // that is perceptible, and skipping this pass removes a full scene render.
         moonlight.castShadow = false;
@@ -2041,7 +1335,7 @@ export class LevelManager {
         if (Math.random() < (this.highDetail ? 0.3 : 0.15)) {
             const x = cameraPosition.x + (Math.random() - 0.5) * 20;
             const z = cameraPosition.z + (Math.random() - 0.5) * 20;
-            if (Math.abs(x) < 8) this.createSplashParticle(x, z);
+            if (Math.abs(this.roadCurve.lateralAt(x, z)) < ROAD_WIDTH / 2) this.createSplashParticle(x, z);
         }
         for (let i = this.splashParticles.length - 1; i >= 0; i--) {
             const splash = this.splashParticles[i];
@@ -2120,68 +1414,13 @@ export class LevelManager {
             const hopHeight = Math.max(0, Math.sin(toad.phase)) * 0.12;
             toad.group.position.y = hopHeight;
 
-            // Wrap Z or steer away if wandering too far off-road margins
-            if (toad.group.position.z < toad.minZ) toad.group.position.z = toad.maxZ;
-            if (toad.group.position.z > toad.maxZ) toad.group.position.z = toad.minZ;
-
-            // Turn around slightly when reaching bounds on sides
-            if (Math.abs(toad.group.position.x) > 16 || Math.abs(toad.group.position.x) < 5) {
-                toad.direction += Math.PI * 0.8;
+            if (toad.home && toad.group.position.distanceToSquared(toad.home) > 1) {
+                toad.direction = Math.atan2(toad.home.x - toad.group.position.x, toad.home.z - toad.group.position.z);
                 toad.group.rotation.y = toad.direction;
             }
         }
     }
-    
-    precomputeRoadData() {
-        this.precomputedRoadData = [];
-        if (!this.roadCurve) return;
 
-        const steps = 300;
-        for (let i = 0; i <= steps; i++) {
-            const t = i / steps;
-            const point = this.roadCurve.getPoint(t);
-            const tangent = this.roadCurve.getTangent(t);
-            const normal = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
-            this.precomputedRoadData.push({
-                point,
-                tangent,
-                normal,
-                t
-            });
-        }
-    }
-    
-    getRoadDataAtZ(z) {
-        if (!this.roadCurve || !this.precomputedRoadData || this.precomputedRoadData.length === 0) {
-            if (!this._fallbackRoadData) {
-                this._fallbackRoadData = {
-                    point: new THREE.Vector3(0, 0, z),
-                    tangent: new THREE.Vector3(0, 0, 1),
-                    normal: new THREE.Vector3(1, 0, 0),
-                    t: 0
-                };
-            }
-            this._fallbackRoadData.point.set(0, 0, z);
-            return this._fallbackRoadData;
-        }
-
-        // Binary search — the precomputed table is monotonic in z
-        const data = this.precomputedRoadData;
-        let lo = 0;
-        let hi = data.length - 1;
-        while (hi - lo > 1) {
-            const mid = (lo + hi) >> 1;
-            if (data[mid].point.z <= z) {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-        }
-        return Math.abs(data[lo].point.z - z) <= Math.abs(data[hi].point.z - z)
-            ? data[lo]
-            : data[hi];
-    }
-    
     getCurrentLevel() { return this.currentLevel; }
     getWindStrength() { return this.currentLevel === 3 ? this.windStrength : 0; }
 }

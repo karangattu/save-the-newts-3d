@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'vitest';
+import * as THREE from 'three';
+import { LimekilnRoad, SHOULDER } from '../../js/limekiln.js';
 import { NewtManager } from '../../js/newts.js';
 
 describe('NewtManager logic', () => {
@@ -18,14 +20,18 @@ describe('NewtManager logic', () => {
         expect(manager.illuminationCheckInterval).toBe(1);
     });
 
-    test('getRoadDataAtZ returns fallback data when road curve is missing', () => {
-        const manager = Object.create(NewtManager.prototype);
-        manager.roadCurve = null;
-
-        const data = manager.getRoadDataAtZ(42);
-        expect(data.point.z).toBe(42);
-        expect(data.normal.x).toBe(1);
-        expect(data.tangent.z).toBe(1);
+    test('newts start and finish on opposite shoulders within the playable bend', () => {
+        const road = new LimekilnRoad();
+        const manager = new NewtManager(new THREE.Scene(), null, road, true);
+        for (let i = 0; i < 30; i++) {
+            manager.spawnNewt(road.offset(210, 0), i === 0);
+            const { startPosition: a, targetPosition: b } = manager.newts.pop();
+            const d = road.nearest(a.x, a.z).distance;
+            expect(d).toBeGreaterThanOrEqual(road.start);
+            expect(d).toBeLessThanOrEqual(road.end);
+            expect(Math.abs(road.lateralAt(a.x, a.z))).toBeCloseTo(SHOULDER, 1);
+            expect(road.lateralAt(a.x, a.z)).toBeCloseTo(-road.lateralAt(b.x, b.z), 1);
+        }
     });
 
     test('update uses elapsed-time spawn scaling', () => {

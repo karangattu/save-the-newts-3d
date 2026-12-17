@@ -31,14 +31,24 @@ describe('LevelManager logic', () => {
         expect(manager.getScaledCount(10)).toBe(10);
     });
 
-    test('getRoadDataAtZ returns fallback vectors when road curve is missing', () => {
-        const manager = Object.create(LevelManager.prototype);
-        manager.roadCurve = null;
-
-        const data = manager.getRoadDataAtZ(12);
-        expect(data.point.z).toBe(12);
-        expect(data.normal.x).toBe(1);
-        expect(data.tangent.z).toBe(1);
+    test('both arms and the apex resolve to the correct patrol distance and side', () => {
+        const level = Object.create(LevelManager.prototype);
+        const road = level.createAlmaBridgeRoadCurve();
+        expect(road.frame(130).tangent.z).toBeLessThan(-0.9);
+        expect(road.frame(210).tangent.x).toBeLessThan(-0.9);
+        expect(road.frame(300).tangent.z).toBeGreaterThan(0.9);
+        for (let d = road.start; d < road.end; d++) {
+            for (const l of [-13, -4.9, 0, 4.9, 19]) {
+                const p = road.offset(d, l);
+                expect(road.nearest(p.x, p.z).distance).toBe(d);
+                expect(road.lateralAt(p.x, p.z)).toBeCloseTo(l, 3);
+            }
+        }
+        for (const limit of [road.start, road.end]) {
+            const p = road.offset(limit + (limit === road.start ? -5 : 5), 2);
+            expect(road.constrain(p)).toBe(0);
+            expect(p.distanceTo(road.offset(limit, 2))).toBeLessThan(0.01);
+        }
     });
 
     test('getWindStrength only returns wind in level 3', () => {

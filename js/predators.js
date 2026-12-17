@@ -29,7 +29,8 @@ async function loadTemplate(loader, type) {
 }
 
 export class PredatorManager {
-    constructor(scene, camera) {
+    constructor(scene, camera, groundHeight = () => 0) {
+        this.groundHeight = groundHeight;
         this.scene = scene;
         this.camera = camera;
         this.activePredator = null;
@@ -409,9 +410,11 @@ export class PredatorManager {
         predator.position.addScaledVector(forward, spawnDistance);
         predator.position.addScaledVector(right, isBear ? -0.65 : 0.65);
 
+        predator.position.y = this.groundHeight(predator.position.x, predator.position.z);
+
         // Both the GLB templates and the rotated primitives face +Z, so a plain
         // lookAt makes the predator face the player.
-        predator.lookAt(playerPosition.x, 0, playerPosition.z);
+        predator.lookAt(playerPosition.x, predator.position.y, playerPosition.z);
 
         if (!predator.parent) {
             this.scene.add(predator);
@@ -497,6 +500,8 @@ export class PredatorManager {
                 }
             }
 
+            const ground = this.groundHeight(predator.position.x, predator.position.z);
+            predator.position.y += ground;
             travelDistance += Math.hypot(predator.position.x - prevPosition.x, predator.position.z - prevPosition.z);
             prevPosition.copy(predator.position);
             const stridePhase = travelDistance * (isBear ? 3.2 : 4.2);
@@ -541,7 +546,7 @@ export class PredatorManager {
             this.camera.position.copy(cameraStartPosition);
             cameraFocus.set(
                 predator.position.x,
-                animalHeight * (0.55 + rearBoost) + predator.position.y * 0.25,
+                ground + animalHeight * (0.55 + rearBoost) + (predator.position.y - ground) * 0.25,
                 predator.position.z
             );
             this.camera.lookAt(cameraFocus);

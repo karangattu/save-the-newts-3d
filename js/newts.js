@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { SHOULDER } from './limekiln.js';
 
 const _moveDir = new THREE.Vector3();
 const _scaledDir = new THREE.Vector3();
@@ -140,6 +142,32 @@ function getSplatTexture() {
     return splatTexture;
 }
 
+// Rings run from tail to snout. A separate ventral band shares the same
+// vertices as the back so the orange underside follows the changing profile.
+function skin(rings, sides, back, belly) {
+    const xyz = [], uv = [], dorsal = [], ventral = [];
+    rings.forEach(([x, y, z, height, width], row) => {
+        for (let i = 0; i <= sides; i++) {
+            const angle = i / sides * 2 * Math.PI;
+            xyz.push(x, y + height * Math.cos(angle), z + width * Math.sin(angle));
+            uv.push(row / (rings.length - 1), i / sides);
+            if (row && i) {
+                const b = row * (sides + 1) + i, a = b - sides - 1;
+                const band = Math.cos(angle - Math.PI / sides) < -0.32 ? ventral : dorsal;
+                band.push(a - 1, a, b, a - 1, b, b - 1);
+            }
+        }
+    });
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(xyz, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geometry.setIndex([...dorsal, ...ventral]);
+    geometry.addGroup(0, dorsal.length, 0);
+    geometry.addGroup(dorsal.length, ventral.length, 1);
+    geometry.computeVertexNormals();
+    return new THREE.Mesh(geometry, [back, belly]);
+}
+
 export class NewtManager {
     constructor(scene, flashlight, roadCurve = null, isLowEnd = false) {
         this.scene = scene;
@@ -154,7 +182,6 @@ export class NewtManager {
         // Spawn settings
         this.baseSpawnInterval = 3; // seconds
         this.spawnTimer = 0;
-        this.roadWidth = 12;
         this.roadLength = 520;
 
         // Rescue settings
@@ -175,35 +202,10 @@ export class NewtManager {
         this.illuminationCheckCounter = 0;
 
         this._spawnDirection = new THREE.Vector3();
-
-        // Reusable statics for getRoadDataAtZ to avoid per-call allocations
-        this._rdPoint = new THREE.Vector3();
-        this._rdTangent = new THREE.Vector3();
-        this._rdNormal = new THREE.Vector3();
-        this._rdResult = { point: null, tangent: null, normal: null, t: 0 };
-        this._rdFallback = {
-            point: new THREE.Vector3(),
-            tangent: new THREE.Vector3(0, 0, 1),
-            normal: new THREE.Vector3(1, 0, 0),
-            t: 0
-        };
     }
 
     setRoadCurve(roadCurve) {
         this.roadCurve = roadCurve;
-
-        if (!roadCurve) return;
-
-        let minZ = Infinity;
-        let maxZ = -Infinity;
-        for (let i = 0; i <= 120; i++) {
-            const point = roadCurve.getPoint(i / 120);
-            minZ = Math.min(minZ, point.z);
-            maxZ = Math.max(maxZ, point.z);
-        }
-
-        this.roadLength = Math.max(280, maxZ - minZ);
-        this.precomputeRoadData();
     }
 
     createNewtMesh() {
@@ -211,7 +213,6 @@ export class NewtManager {
 
         const high = !this.isLowEnd && this.qualityLevel > 1;
         const detail = high ? 16 : (this.qualityLevel <= 1 ? 6 : 8);
-        const capsuleSegments = high ? 8 : (this.qualityLevel <= 1 ? 3 : 4);
 
         const bumpMap = getWartyBumpMap();
         const roughnessMap = getNewtRoughnessMap();
@@ -219,7 +220,7 @@ export class NewtManager {
 
         const bodyMatOptions = {
             color: 0x5C1A0A,
-            roughness: 0.36,
+            roughness: 0.95,
             metalness: 0.05,
             bumpMap: bumpMap,
             bumpScale: 0.014,
@@ -227,7 +228,7 @@ export class NewtManager {
         };
         const bellyMatOptions = {
             color: 0xF07020,
-            roughness: 0.36,
+            roughness: 0.95,
             metalness: 0.05,
             bumpMap: bumpMap,
             bumpScale: 0.011,
@@ -235,53 +236,39 @@ export class NewtManager {
         };
         if (high) {
             bodyMatOptions.clearcoat = 0.65;
-            bodyMatOptions.clearcoatRoughness = 0.22;
+            bodyMatOptions.clearcoatRoughness = 0.44;
             bellyMatOptions.clearcoat = 0.65;
-            bellyMatOptions.clearcoatRoughness = 0.22;
+            bellyMatOptions.clearcoatRoughness = 0.44;
         }
 
         const bodyMaterial = new MaterialClass(bodyMatOptions);
         const bellyMaterial = new MaterialClass(bellyMatOptions);
 
-        const bodyGeometry = new THREE.CapsuleGeometry(0.14, 0.5, capsuleSegments, detail);
-        const body = new THREE.Mesh(bodyGeometry, bodyMaterial);
-        body.rotation.z = Math.PI / 2;
-        body.scale.set(1, 0.8, 1.2);
-        body.position.set(0, 0.12, 0);
-        body.castShadow = !this.isLowEnd;
-        body.receiveShadow = !this.isLowEnd;
+        const body = skin([
+            [-0.33, 0.089, 0, 0.046, 0.055], [-0.23, 0.10, 0, 0.078, 0.097],
+            [-0.08, 0.11, 0, 0.098, 0.12], [0.07, 0.11, 0, 0.094, 0.116],
+            [0.19, 0.115, 0, 0.082, 0.09], [0.27, 0.14, 0, 0.067, 0.075],
+            [0.33, 0.15, 0, 0.06, 0.082]
+        ], detail, bodyMaterial, bellyMaterial);
+        body.castShadow = body.receiveShadow = high;
         group.add(body);
 
-        const bellyGeometry = new THREE.CapsuleGeometry(0.13, 0.48, capsuleSegments, detail);
-        const belly = new THREE.Mesh(bellyGeometry, bellyMaterial);
-        belly.rotation.z = Math.PI / 2;
-        belly.scale.set(1, 0.6, 1.15);
-        belly.position.set(0, 0.06, 0);
-        belly.castShadow = !this.isLowEnd;
-        belly.receiveShadow = !this.isLowEnd;
-        group.add(belly);
-
         const headGroup = new THREE.Group();
-
-        const headGeometry = new THREE.SphereGeometry(0.14, detail, detail);
-        const head = new THREE.Mesh(headGeometry, bodyMaterial);
-        head.scale.set(1.2, 0.6, 1.15);
-        head.castShadow = !this.isLowEnd;
-        head.receiveShadow = !this.isLowEnd;
+        const head = skin([
+            [-0.12, -0.01, 0, 0.055, 0.08], [-0.07, 0, 0, 0.078, 0.143],
+            [0, 0, 0, 0.085, 0.183], [0.068, 0, 0, 0.073, 0.17],
+            [0.123, -0.008, 0, 0.059, 0.126], [0.154, -0.012, 0, 0.042, 0.07],
+            [0.168, -0.012, 0, 0.009, 0.001]
+        ], detail, bodyMaterial, bellyMaterial);
+        head.castShadow = head.receiveShadow = high;
         headGroup.add(head);
-
-        const headBellyGeometry = new THREE.SphereGeometry(0.13, detail, detail);
-        const headBelly = new THREE.Mesh(headBellyGeometry, bellyMaterial);
-        headBelly.scale.set(1.15, 0.55, 1.12);
-        headBelly.position.set(0.02, -0.02, 0);
-        headGroup.add(headBelly);
-
-        headGroup.position.set(0.38, 0.12, 0);
+        headGroup.position.set(0.37, 0.153, 0);
+        headGroup.scale.z = 0.79;
         group.add(headGroup);
 
         const eyeGeometry = new THREE.SphereGeometry(0.04, high ? 16 : 8, high ? 14 : 8);
-        const pupilGeometry = new THREE.SphereGeometry(0.018, high ? 12 : 6, high ? 10 : 6);
-        pupilGeometry.scale(1, 1, 0.35);
+        const pupilGeometry = new THREE.SphereGeometry(0.026, high ? 12 : 6, high ? 10 : 6);
+        pupilGeometry.scale(1.1, 0.82, 0.38);
 
         const leftEyeMaterial = new THREE.MeshStandardMaterial({
             color: 0xFFAA00,
@@ -300,19 +287,19 @@ export class NewtManager {
         const leftPupil = new THREE.Mesh(pupilGeometry, pupilMaterial);
         leftPupil.position.set(0, 0, 0.036);
         leftEye.add(leftPupil);
-        leftEye.position.set(0.42, 0.16, 0.1);
+        leftEye.position.set(0.036, 0.045, 0.1);
         leftEye.rotation.y = Math.PI / 6;
         leftEye.rotation.x = -Math.PI / 12;
-        group.add(leftEye);
+        headGroup.add(leftEye);
 
         const rightEye = new THREE.Mesh(eyeGeometry, rightEyeMaterial);
         const rightPupil = new THREE.Mesh(pupilGeometry, pupilMaterial);
         rightPupil.position.set(0, 0, 0.036);
         rightEye.add(rightPupil);
-        rightEye.position.set(0.42, 0.16, -0.1);
-        rightEye.rotation.y = -Math.PI / 6;
-        rightEye.rotation.x = -Math.PI / 12;
-        group.add(rightEye);
+        rightEye.position.set(0.036, 0.045, -0.1);
+        rightEye.rotation.y = Math.PI * 5 / 6;
+        rightEye.rotation.x = Math.PI / 12;
+        headGroup.add(rightEye);
 
         const eyelidGeometry = new THREE.SphereGeometry(0.042, high ? 14 : 8, high ? 10 : 8);
         eyelidGeometry.scale(1, 0.4, 1.15);
@@ -325,60 +312,53 @@ export class NewtManager {
         const rightEyelidMaterial = leftEyelidMaterial.clone();
 
         const leftEyelid = new THREE.Mesh(eyelidGeometry, leftEyelidMaterial);
-        leftEyelid.position.set(0.42, 0.125, 0.165);
-        group.add(leftEyelid);
+        leftEyelid.position.set(0.036, 0.013, 0.165);
+        headGroup.add(leftEyelid);
 
         const rightEyelid = new THREE.Mesh(eyelidGeometry, rightEyelidMaterial);
-        rightEyelid.position.set(0.42, 0.125, -0.165);
-        group.add(rightEyelid);
+        rightEyelid.position.set(0.036, 0.013, -0.165);
+        headGroup.add(rightEyelid);
 
         group.userData.eyes = { left: leftEye, right: rightEye };
         group.userData.eyelids = { left: leftEyelid, right: rightEyelid };
 
-        const tailGeometry = new THREE.ConeGeometry(0.12, 0.65, detail);
-        const tail = new THREE.Mesh(tailGeometry, bodyMaterial);
-        tail.rotation.z = Math.PI / 2;
-        tail.scale.set(1.0, 1.0, 0.35);
-        tail.castShadow = !this.isLowEnd;
-        tail.receiveShadow = !this.isLowEnd;
-
-        const tailBellyGeometry = new THREE.ConeGeometry(0.11, 0.6, detail);
-        const tailBelly = new THREE.Mesh(tailBellyGeometry, bellyMaterial);
-        tailBelly.rotation.z = Math.PI / 2;
-        tailBelly.scale.set(1.0, 1.0, 0.3);
-
         const tailGroup = new THREE.Group();
-        tailGroup.position.set(-0.35, 0, 0);
-
-        tail.position.set(-0.13, 0.11, 0);
-        tailBelly.position.set(-0.1, 0.08, 0);
+        tailGroup.position.x = -0.24;
+        const tail = skin([
+            [-0.76, 0.029, -0.072, 0.004, 0.002], [-0.68, 0.04, -0.025, 0.032, 0.012],
+            [-0.57, 0.052, 0.063, 0.047, 0.02], [-0.46, 0.06, 0.107, 0.056, 0.026],
+            [-0.36, 0.065, 0.105, 0.062, 0.032], [-0.25, 0.07, 0.066, 0.065, 0.04],
+            [-0.15, 0.08, 0.025, 0.069, 0.056], [-0.065, 0.093, 0, 0.072, 0.078],
+            [0.03, 0.1, 0, 0.076, 0.085]
+        ], detail, bodyMaterial, bellyMaterial);
+        tail.castShadow = tail.receiveShadow = high;
         tailGroup.add(tail);
-        tailGroup.add(tailBelly);
         group.add(tailGroup);
 
         const createLeg = (x, z, isFront, isRight) => {
-            const legGroup = new THREE.Group();
-            legGroup.position.set(x, 0.1, z);
-
-            const legMesh = new THREE.Mesh(
-                new THREE.CapsuleGeometry(0.035, 0.16, high ? 6 : 3, detail),
-                bodyMaterial
-            );
-            legMesh.position.y = -0.07;
-            legMesh.rotation.x = isRight ? -0.5 : 0.5;
-            legMesh.rotation.z = isFront ? -0.2 : 0.2;
-
-            const foot = new THREE.Mesh(
-                new THREE.SphereGeometry(0.045, detail, detail),
-                bellyMaterial
-            );
-            foot.scale.set(1.2, 0.4, 1.2);
-            foot.position.set(isFront ? 0.02 : -0.02, -0.15, isRight ? 0.08 : -0.08);
-
-            legGroup.add(legMesh);
-            legGroup.add(foot);
-
-            return legGroup;
+            const leg = new THREE.Group();
+            leg.position.set(x, 0.099, z);
+            const side = isRight ? 1 : -1;
+            const bend = isFront ? 1 : -1;
+            const wrist = new THREE.Vector3(bend * 0.04, -0.063, side * 0.172);
+            const arm = new THREE.CatmullRomCurve3([
+                new THREE.Vector3(0, 0, -side * 0.032),
+                new THREE.Vector3(-bend * 0.059, -0.015, side * 0.096),
+                wrist
+            ]);
+            const limb = new THREE.Mesh(new THREE.TubeGeometry(arm, high ? 9 : 5, 0.031, high ? 8 : 5, false), bodyMaterial);
+            limb.castShadow = high;
+            leg.add(limb);
+            const digits = [];
+            const count = isFront ? 4 : 5;
+            for (let i = 0; i < count; i++) {
+                const angle = (i / (count - 1) - 0.5) * 1.8 + 0.5;
+                const tip = wrist.clone().add(new THREE.Vector3(
+                    Math.cos(angle) * 0.095, -0.008, Math.sin(angle) * side * 0.095));
+                digits.push(new THREE.TubeGeometry(new THREE.LineCurve3(wrist, tip), 1, 0.011, 5, false));
+            }
+            leg.add(new THREE.Mesh(mergeGeometries(digits), bellyMaterial));
+            return leg;
         };
 
         const frontRightLeg = createLeg(0.2, 0.1, true, true);
@@ -391,7 +371,15 @@ export class NewtManager {
         group.add(backRightLeg);
         group.add(backLeftLeg);
 
-        group.scale.set(1.2, 1.2, 1.2);
+        group.scale.setScalar(1.04);
+        if (typeof document !== 'undefined') {
+            const contact = new THREE.Mesh(new THREE.PlaneGeometry(1.65, 0.68),
+                new THREE.MeshBasicMaterial({ map: getSparkTexture(), color: 0x000000,
+                    transparent: true, opacity: 0.90, depthWrite: false }));
+            contact.rotation.x = -Math.PI / 2;
+            contact.position.set(-0.04, 0.018, 0);
+            group.add(contact);
+        }
 
         group.userData.legs = {
             frontRight: frontRightLeg,
@@ -502,39 +490,39 @@ export class NewtManager {
         this.illuminationCheckInterval = this.qualityLevel <= 1 ? 3 : (this.qualityLevel === 2 ? 2 : 1);
     }
 
-    spawnNewt() {
+    spawnNewt(playerPosition, first = false) {
         const mesh = this.getNewtFromPool();
         if (!mesh.parent) {
             this.scene.add(mesh);
         } else {
             mesh.visible = true;
         }
-        mesh.userData.isBonus = Math.random() < 0.15; // 15% chance to be a bonus newt
+        mesh.userData.isBonus = !first && Math.random() < 0.15; // 15% chance to be a bonus newt
         this.resetNewtAppearance(mesh);
 
-        // Random spawn position at road edge along the curved road
-        const side = Math.random() > 0.5 ? 1 : -1;
-        const z = (Math.random() - 0.5) * (this.roadLength - 60);
-
-        let startPosition, targetPosition, roadNormal;
-
-        if (this.roadCurve) {
-            const roadData = this.getRoadDataAtZ(z);
-            const roadCenter = roadData.point;
-            roadNormal = roadData.normal;
-
-            const edgeOffset = roadNormal.clone().multiplyScalar(side * (this.roadWidth / 2 + 2));
-            startPosition = roadCenter.clone().add(edgeOffset);
-
-            const targetOffset = roadNormal.clone().multiplyScalar(-side * (this.roadWidth / 2 + 2));
-            targetPosition = roadCenter.clone().add(targetOffset);
+        const side = first ? 1 : (Math.random() > 0.5 ? 1 : -1);
+        const road = this.roadCurve;
+        let roadCenter, roadNormal;
+        if (road) {
+            // Keep most crossings within walking distance, even on the return arm.
+            const here = playerPosition && road.nearest(playerPosition.x, playerPosition.z);
+            const low = road.start + 3, high = road.end - 3;
+            const near = here && Math.random() < 0.7;
+            const distance = first ? road.trailhead + 4.8 : THREE.MathUtils.randFloat(
+                near ? Math.max(low, here.distance - 32) : low,
+                near ? Math.min(high, here.distance + 32) : high
+            );
+            const frame = road.frame(distance);
+            roadCenter = frame.point;
+            roadNormal = frame.normal;
         } else {
-            startPosition = new THREE.Vector3(side * (this.roadWidth / 2 + 2), 0, z);
-            targetPosition = new THREE.Vector3(-side * (this.roadWidth / 2 + 2), 0, z);
+            roadCenter = new THREE.Vector3(0, 0, (Math.random() - 0.5) * (this.roadLength - 60));
             roadNormal = new THREE.Vector3(1, 0, 0);
         }
-
+        const startPosition = roadCenter.clone().addScaledVector(roadNormal, side * SHOULDER);
+        const targetPosition = roadCenter.clone().addScaledVector(roadNormal, -side * SHOULDER);
         mesh.position.copy(startPosition);
+        if (first) mesh.position.lerp(targetPosition, 0.395);
 
         this._spawnDirection.subVectors(targetPosition, startPosition).normalize();
         // Newt head is along local +X, so rotate to face movement direction
@@ -561,59 +549,6 @@ export class NewtManager {
         this.newts.push(newt);
     }
 
-    precomputeRoadData() {
-        this.precomputedRoadData = [];
-        if (!this.roadCurve) return;
-
-        const steps = 300;
-        for (let i = 0; i <= steps; i++) {
-            const t = i / steps;
-            const point = this.roadCurve.getPoint(t);
-            const tangent = this.roadCurve.getTangent(t);
-            const normal = new THREE.Vector3(-tangent.z, 0, tangent.x).normalize();
-            this.precomputedRoadData.push({
-                point,
-                tangent,
-                normal,
-                t
-            });
-        }
-    }
-
-    getRoadDataAtZ(z) {
-        if (!this.roadCurve || !this.precomputedRoadData || this.precomputedRoadData.length === 0) {
-            if (!this._rdFallback) {
-                this._rdFallback = {
-                    point: new THREE.Vector3(),
-                    tangent: new THREE.Vector3(0, 0, 1),
-                    normal: new THREE.Vector3(1, 0, 0),
-                    t: 0
-                };
-            }
-            this._rdFallback.point.set(0, 0, z);
-            return this._rdFallback;
-        }
-
-        const data = this.precomputedRoadData;
-        let low = 0;
-        let high = data.length - 1;
-
-        // Road samples are monotonic in Z, so only the two samples around the
-        // requested position can be closest.
-        while (high - low > 1) {
-            const middle = (low + high) >> 1;
-            if (data[middle].point.z <= z) {
-                low = middle;
-            } else {
-                high = middle;
-            }
-        }
-
-        return Math.abs(data[low].point.z - z) <= Math.abs(data[high].point.z - z)
-            ? data[low]
-            : data[high];
-    }
-
     update(deltaTime, elapsedTime, playerPosition) {
         const elapsedMinutes = elapsedTime / 60;
         const spawnInterval = this.baseSpawnInterval / (1 + elapsedMinutes * 0.3);
@@ -621,7 +556,7 @@ export class NewtManager {
         this.spawnTimer += deltaTime;
         if (this.spawnTimer >= spawnInterval) {
             if (this.newts.length < this.maxActiveNewts) {
-                this.spawnNewt();
+                this.spawnNewt(playerPosition);
             }
             this.spawnTimer = 0;
         }
@@ -671,28 +606,15 @@ export class NewtManager {
             }
 
             const legs = newt.mesh.userData.legs;
-            if (legs && !newt.isPaused) {
-                const phase = newt.walkCycle;
-                const swingX = 0.38;
-                const swingZ = 0.17;
-
-                legs.frontRight.rotation.x = Math.sin(phase) * swingX;
-                legs.frontRight.rotation.z = -0.2 + Math.cos(phase) * swingZ;
-
-                legs.backLeft.rotation.x = Math.sin(phase) * swingX;
-                legs.backLeft.rotation.z = 0.2 - Math.cos(phase) * swingZ;
-
-                legs.frontLeft.rotation.x = Math.sin(phase + Math.PI) * swingX;
-                legs.frontLeft.rotation.z = 0.2 - Math.cos(phase + Math.PI) * swingZ;
-
-                legs.backRight.rotation.x = Math.sin(phase + Math.PI) * swingX;
-                legs.backRight.rotation.z = -0.2 + Math.cos(phase + Math.PI) * swingZ;
-            } else if (legs && newt.isPaused) {
-                const settle = Math.exp(-8 * deltaTime);
-                legs.frontRight.rotation.x *= settle;
-                legs.frontLeft.rotation.x *= settle;
-                legs.backRight.rotation.x *= settle;
-                legs.backLeft.rotation.x *= settle;
+            if (legs) {
+                const stride = newt.isPaused ? 0 : Math.sin(newt.walkCycle);
+                const lift = newt.isPaused ? 0 : Math.cos(newt.walkCycle);
+                // Opposite fore and hind limbs advance together. Lift on the
+                // return stroke and plant the toes during the push.
+                legs.frontRight.rotation.set(-0.09 - 0.21 * Math.max(0, lift), 0.43 * stride, 0);
+                legs.backLeft.rotation.set(0.09 + 0.21 * Math.max(0, lift), -0.43 * stride, 0);
+                legs.frontLeft.rotation.set(0.09 + 0.21 * Math.max(0, -lift), 0.43 * stride, 0);
+                legs.backRight.rotation.set(-0.09 - 0.21 * Math.max(0, -lift), -0.43 * stride, 0);
             }
 
             const newtTail = newt.mesh.userData.tail;
@@ -736,8 +658,8 @@ export class NewtManager {
                     newt.blinkTime = Math.max(0, newt.blinkTime - deltaTime);
                     blink = Math.sin((newt.blinkTime / 0.14) * Math.PI);
                 }
-                eyelids.left.position.y = 0.125 + blink * 0.035;
-                eyelids.right.position.y = 0.125 + blink * 0.035;
+                eyelids.left.position.y = 0.013 + blink * 0.035;
+                eyelids.right.position.y = 0.013 + blink * 0.035;
             }
 
             const isIlluminated = shouldCheckIllumination

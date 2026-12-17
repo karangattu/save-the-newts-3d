@@ -169,7 +169,7 @@ export class UIManager {
                     <i class="fas fa-circle-notch fa-spin"></i>
                 </div>
                 <h2 id="loading-text">Loading...</h2>
-                <p class="loading-subtitle">Preparing the rescue mission</p>
+                <p class="loading-subtitle">Alma Bridge Road · Lexington Reservoir</p>
             </div>
         `;
         document.body.appendChild(loadingScreen);
@@ -313,7 +313,7 @@ export class UIManager {
 
         if (level === 1) {
             levelName = 'Clear Night';
-            levelDescription = 'Guide newts across Alma Bridge Road under the stars.';
+            levelDescription = 'Watch for newts at the Limekiln Creek bend.';
             badge = 'Level 01';
             levelClass = 'level-1';
         } else if (level === 2) {

@@ -57,6 +57,18 @@ describe('CarManager logic', () => {
         expect(semi.maxZ - semi.minZ).toBeGreaterThan(motorcycle.maxZ - motorcycle.minZ);
     });
 
+    test('vehicle collisions turn with the car at the creek crossing', () => {
+        const manager = Object.create(CarManager.prototype);
+        manager.cars = [{ vehicleType: 'car', mesh: {
+            position: { x: 0, z: 0 }, rotation: { y: Math.PI / 2 }
+        }}];
+        const hit = (x, z) => manager.checkCollision({
+            minX: x - 0.3, maxX: x + 0.3, minZ: z - 0.3, maxZ: z + 0.3
+        }).collision;
+        expect(hit(2, 0)).toBe(true);
+        expect(hit(0, 2)).toBe(false);
+    });
+
     test('checkNearMiss triggers once when near miss occurs without collision', () => {
         const manager = Object.create(CarManager.prototype);
         manager.nearMissCooldown = 0.5;

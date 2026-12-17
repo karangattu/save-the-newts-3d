@@ -13,7 +13,7 @@ export class AudioManager {
         if (typeof Audio !== 'undefined') {
             this.backgroundTrack = new Audio('assets/background_track.mp3');
             this.backgroundTrack.loop = true;
-            this.backgroundTrack.volume = 0.12;
+            this.backgroundTrack.volume = 0.075;
 
             this.videoMusic = new Audio('assets/video_music.mp3');
             this.videoMusic.loop = true;
@@ -365,6 +365,19 @@ export class AudioManager {
         noise.start();
         lfo.start();
         this.ambientNodes.push(noise, lfo);
+
+        // Two quiet, slightly detuned tones swell with the wind under the
+        // crickets. Avoid sharp stings that could mask approaching traffic.
+        const resonance = this.audioContext.createGain();
+        resonance.gain.value = 0.23;
+        resonance.connect(windGain);
+        for (const frequency of [98, 98.16]) {
+            const tone = this.audioContext.createOscillator();
+            tone.frequency.value = frequency;
+            tone.connect(resonance);
+            tone.start();
+            this.ambientNodes.push(tone);
+        }
     }
     
     startCrickets(isClearNight = false) {

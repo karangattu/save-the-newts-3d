@@ -377,18 +377,14 @@ export class Player {
             this.controls.moveForward(-this.velocity.z * deltaTime);
         }
 
-        // Clamp to road bounds
-        this.camera.position.x = Math.max(
-            this.roadBounds.minX,
-            Math.min(this.roadBounds.maxX, this.camera.position.x)
-        );
-        this.camera.position.z = Math.max(
-            this.roadBounds.minZ,
-            Math.min(this.roadBounds.maxZ, this.camera.position.z)
-        );
-
-        // Keep at player height
-        this.camera.position.y = this.playerHeight;
+        const pos = this.camera.position;
+        if (this.roadBounds.constrain) {
+            pos.y = this.playerHeight + this.roadBounds.constrain(pos);
+        } else {
+            pos.x = THREE.MathUtils.clamp(pos.x, this.roadBounds.minX, this.roadBounds.maxX);
+            pos.z = THREE.MathUtils.clamp(pos.z, this.roadBounds.minZ, this.roadBounds.maxZ);
+            pos.y = this.playerHeight;
+        }
 
         // Prevent camera flipping or roll accumulation
         const maxPitch = Math.PI / 2 - 0.05;
@@ -401,7 +397,7 @@ export class Player {
 
     reset() {
         this.camera.position.set(0, this.playerHeight, 0);
-        this.camera.rotation.set(0, 0, 0);
+        this.camera.rotation.set(-0.18, 0, 0);
         this.camera.rotation.order = 'YXZ';
         this.camera.up.set(0, 1, 0);
         this.stopMoving();

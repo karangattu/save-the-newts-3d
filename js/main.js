@@ -45,9 +45,6 @@ class Game {
         // Car engine sounds
         this.carEngineSounds = new Map();
 
-        // Reusable vectors for render loop optimizations
-        this._tmpToPlayer = new THREE.Vector3();
-
         // Initialize systems
         this.initSystems();
         this.setupEventListeners();
@@ -150,7 +147,7 @@ class Game {
         });
         this.audioManager = new AudioManager();
         this.leaderboard = new LeaderboardManager();
-        this.predatorManager = new PredatorManager(this.scene, this.camera);
+        this.predatorManager = new PredatorManager(this.scene, this.camera, (x, z) => this.roadCurve.heightAt(x, z));
         this.predatorManager.prewarmPool();
 
         this.applyQualitySettings();
@@ -379,6 +376,8 @@ class Game {
         // Start ambient sounds for the current level (crickets in level 1, rain in level 2)
         this.audioManager.startAmbient(this.currentLevel);
 
+        this.newtManager.spawnNewt(this.player.getPosition(), true);
+
         // Show level start poster
         this.ui.showLevelStartMessage(this.currentLevel);
 
@@ -503,6 +502,8 @@ class Game {
 
         // Compile the new level while its loading overlay is still visible.
         await this.prepareLevel();
+
+        this.newtManager.spawnNewt(this.player.getPosition(), true);
 
         // Hide loading screen
         this.ui.hideLoadingScreen();
@@ -764,13 +765,8 @@ class Game {
 
     checkDangerZones() {
         const playerPos = this.player.getPosition();
-        const roadData = this.levelManager.getRoadDataAtZ(playerPos.z);
         const dangerZones = this.levelManager.dangerZones;
-
-        // Calculate lateral distance from road center
-        // Using dot product with road normal to get perp distance
-        const toPlayer = this._tmpToPlayer.subVectors(playerPos, roadData.point);
-        const lateralDist = toPlayer.dot(roadData.normal);
+        const lateralDist = this.roadCurve.lateralAt(playerPos.x, playerPos.z);
 
         // Check mountain lion territory (right side relative to road center)
         if (lateralDist > dangerZones.mountainLion + 4) {
@@ -847,7 +843,9 @@ class Game {
             } else {
                 const distance = playerPos.distanceTo(car.mesh.position);
                 const relX = car.mesh.position.x - playerPos.x;
-                const pan = Math.max(-1, Math.min(1, relX / 12));
+                const relZ = car.mesh.position.z - playerPos.z;
+                const yaw = this.camera.rotation.y;
+                const pan = THREE.MathUtils.clamp((relX * Math.cos(yaw) - relZ * Math.sin(yaw)) / 12, -1, 1);
                 this.audioManager.updateCarEngine(sound, distance, car.speed, pan);
             }
         });
@@ -904,7 +902,7 @@ class Game {
 
     animate() {
         requestAnimationFrame(() => this.animate());
-        if (this.state === 'loading' || this.state === 'paused') return;
+        if (this.state === 'menu' || this.state === 'gameover' || this.state === 'loading' || this.state === 'paused') return;
 
         const nowMs = performance.now();
         const currentTime = nowMs / 1000;
@@ -931,7 +929,5 @@ class Game {
     }
 }
 
-// Start game when DOM is loaded
-document.addEventListener('DOMContentLoaded', () => {
-    new Game();
-});
+// Wait for the bundled terrain images before building the first set of materials.
+window.addEventListener('load', () => new Game(), { once: true });

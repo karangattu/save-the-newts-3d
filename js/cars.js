@@ -1,5 +1,6 @@
 // cars.js - Car traffic with normal and stealth variants, collision detection
 import * as THREE from 'three';
+import { ROAD_WIDTH } from './limekiln.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // Vehicle types
@@ -24,7 +25,7 @@ export class CarManager {
         // Spawn settings
         this.baseSpawnInterval = 4; // seconds
         this.spawnTimer = 0;
-        this.roadWidth = 12;
+        this.roadWidth = ROAD_WIDTH;
         this.roadLength = 520;
 
         // Stealth car settings
@@ -1459,8 +1460,7 @@ export class CarManager {
         const vehicleType = this.getRandomVehicleType();
         const mesh = this.acquireFromPool(vehicleType, isStealth);
 
-        // Random lane (-3 or 3 for two-lane road)
-        const lane = Math.random() > 0.5 ? 3 : -3;
+        const lane = (Math.random() > 0.5 ? 1 : -1) * this.roadWidth / 4;
 
         // Direction based on lane
         const direction = lane > 0 ? 1 : -1;
@@ -1551,16 +1551,16 @@ export class CarManager {
                 }
 
                 // Get new position on curve (scratch vectors, no allocation)
-                const curvePoint = this.roadCurve.getPoint(car.curveT, this._tmpCurvePoint);
-                const tangent = this.roadCurve.getTangent(car.curveT, this._tmpTangent);
+                const curvePoint = this.roadCurve.getPointAt(car.curveT, this._tmpCurvePoint);
+                const tangent = this.roadCurve.getTangentAt(car.curveT, this._tmpTangent);
 
                 // Calculate lane offset
                 this._tmpNormal.set(-tangent.z, 0, tangent.x).normalize();
                 this._tmpLaneOffset.copy(this._tmpNormal).multiplyScalar(car.lane);
                 this._tmpTargetPos.copy(curvePoint).add(this._tmpLaneOffset);
 
-                // Smooth movement
-                car.mesh.position.lerp(this._tmpTargetPos, 0.3);
+                // Match the lane even at low frame rates.
+                car.mesh.position.copy(this._tmpTargetPos);
 
                 // Smooth rotation
                 const targetAngle = Math.atan2(tangent.x, tangent.z) + (car.direction > 0 ? 0 : Math.PI);
@@ -1569,7 +1569,7 @@ export class CarManager {
                 let angleDiff = targetAngle - currentRotation;
                 while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
                 while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
-                car.mesh.rotation.y = currentRotation + angleDiff * 0.1;
+                car.mesh.rotation.y = currentRotation + angleDiff * (1 - Math.exp(-18 * deltaTime));
 
                 // Motorcycles lean into curvature plus a faint idle sway.
                 if (car.vehicleType === VEHICLE_TYPES.MOTORCYCLE) {
@@ -1694,10 +1694,21 @@ export class CarManager {
         return this._carBox;
     }
 
+    // Test the player or newt in vehicle space as the car rounds the hairpin.
+    intersectsCar(box, car, bounds) {
+        const yaw = car.mesh.rotation?.y || 0;
+        const sin = Math.sin(yaw), cos = Math.cos(yaw);
+        const dx = (box.minX + box.maxX) / 2 - car.mesh.position.x;
+        const dz = (box.minZ + box.maxZ) / 2 - car.mesh.position.z;
+        const radius = (box.maxX - box.minX) / 2;
+        return Math.abs(dx * cos - dz * sin) <= (bounds.maxX - bounds.minX) / 2 + radius &&
+            Math.abs(dx * sin + dz * cos) <= (bounds.maxZ - bounds.minZ) / 2 + radius;
+    }
+
     checkCollision(playerBox) {
         const carBox = this._scratchCarBox();
         for (const car of this.cars) {
-            if (this.boxesIntersect(playerBox, this.fillCarBox(car, carBox))) {
+            if (this.intersectsCar(playerBox, car, this.fillCarBox(car, carBox))) {
                 return { collision: true, isStealth: car.isStealth };
             }
         }
@@ -1713,8 +1724,8 @@ export class CarManager {
 
             this.fillCarBox(car, carBox);
 
-            if (this.boxesIntersect(playerNearMissBox, carBox) &&
-                !this.boxesIntersect(playerCollisionBox, carBox)) {
+            if (this.intersectsCar(playerNearMissBox, car, carBox) &&
+                !this.intersectsCar(playerCollisionBox, car, carBox)) {
                 car.hasTriggeredNearMiss = true;
                 this.lastNearMiss = 0;
                 return { nearMiss: true, isStealth: car.isStealth };
@@ -1753,7 +1764,7 @@ export class CarManager {
                 newtBox.minZ = newtPos.z - 0.3;
                 newtBox.maxZ = newtPos.z + 0.3;
 
-                if (this.boxesIntersect(carBox, newtBox)) {
+                if (this.intersectsCar(newtBox, car, carBox)) {
                     crushedNewts.push(newt);
                 }
             }
