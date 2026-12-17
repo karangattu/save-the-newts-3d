@@ -57,7 +57,11 @@ test.describe('Predator attack visibility', () => {
                 const scene = new THREE.Scene();
                 const camera = new THREE.PerspectiveCamera(75, 16 / 9, 0.25, 600);
                 camera.rotation.order = 'YXZ';
-                const manager = new PredatorManager(scene, camera);
+                const flashlightLights = [
+                    new THREE.PointLight(0xffffff, 60),
+                    new THREE.PointLight(0xffffff, 5)
+                ];
+                const manager = new PredatorManager(scene, camera, () => 0, flashlightLights);
                 await manager.modelsReady;
                 camera.position.set(0, 1.7, 0);
                 camera.rotation.set(-0.08, 0.8, 0);
@@ -86,6 +90,10 @@ test.describe('Predator attack visibility', () => {
                     };
                 }
                 const hasTailTip = !!rig?.bones?.has('tailTip');
+                const hasJaw = !!rig?.bones?.has('jaw');
+                const pawCount = rig?.paws?.length ?? 0;
+                const tmpPaw = new THREE.Vector3();
+                let minPawY = Infinity;
                 const samples = [];
                 let completed = false;
                 const duration = 900;
@@ -99,16 +107,23 @@ test.describe('Predator attack visibility', () => {
                 const originalRAF = window.requestAnimationFrame;
                 const originalCancelRAF = window.cancelAnimationFrame;
 
-                const recordSample = () => {
+                const recordSample = (checkPaws = false) => {
                     scene.updateMatrixWorld(true);
                     const center = predator.position.clone();
                     center.y += height * 0.55;
                     const projected = center.project(camera);
+                    if (checkPaws && rig?.paws?.length) {
+                        for (const index of rig.paws) {
+                            rig.mesh.getVertexPosition(index, tmpPaw).applyMatrix4(rig.mesh.matrixWorld);
+                            if (tmpPaw.y < minPawY) minPawY = tmpPaw.y;
+                        }
+                    }
                     samples.push({
                         projected: projected.toArray(),
                         distance: predator.position.distanceTo(targetGround),
                         height: predator.position.y,
-                        torsoYaw: rig ? rig.bones.get('chest').rotation.y : 0
+                        torsoYaw: rig ? rig.bones.get('chest').rotation.y : 0,
+                        beamIntensity: flashlightLights[0].intensity
                     });
                 };
 
@@ -126,7 +141,7 @@ test.describe('Predator attack visibility', () => {
                     manager.animateAttack(target, duration, () => {
                         completed = true;
                     });
-                    recordSample();
+                    recordSample(true);
 
                     for (let frame = 0; frame < maxFrames && !completed; frame++) {
                         now += frameStepMs;
@@ -136,14 +151,22 @@ test.describe('Predator attack visibility', () => {
                         for (const callback of callbacks) {
                             callback(now);
                         }
-                        recordSample();
+                        recordSample(true);
                     }
 
                     const finalSample = samples[samples.length - 1];
                     const yaws = samples.map((s) => s.torsoYaw);
+                    const minBeamIntensity = Math.min(...samples.map((s) => s.beamIntensity));
+                    manager.removePredator();
+                    const restoredBeamIntensities = flashlightLights.map((light) => light.intensity);
                     return {
                         completed,
                         hasTailTip,
+                        hasJaw,
+                        pawCount,
+                        minPawY,
+                        minBeamIntensity,
+                        restoredBeamIntensities,
                         hindSymmetry,
                         sampleCount: samples.length,
                         maxHeight: Math.max(...samples.map((s) => s.height)),
@@ -172,6 +195,12 @@ test.describe('Predator attack visibility', () => {
 
             expect(result.completed).toBe(true);
             expect(result.hasTailTip).toBe(true);
+            expect(result.hasJaw).toBe(true);
+            expect(result.pawCount).toBeGreaterThan(0);
+            expect(result.pawCount).toBeLessThanOrEqual(96);
+            expect(result.minPawY).toBeGreaterThanOrEqual(-0.02);
+            expect(result.minBeamIntensity).toBeLessThan(10);
+            expect(result.restoredBeamIntensities).toEqual([60, 5]);
             expect(result.sampleCount).toBeGreaterThan(10);
             expect(result.allInView).toBe(true);
             expect(result.finalDistance).toBeGreaterThan(1.2);

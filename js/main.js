@@ -147,7 +147,10 @@ class Game {
         });
         this.audioManager = new AudioManager();
         this.leaderboard = new LeaderboardManager();
-        this.predatorManager = new PredatorManager(this.scene, this.camera, (x, z) => this.roadCurve.heightAt(x, z));
+        this.predatorManager = new PredatorManager(
+            this.scene, this.camera, (x, z) => this.roadCurve.heightAt(x, z),
+            [this.flashlight.spotlight, this.flashlight.outerGlow, this.flashlight.fillLight]
+        );
         this.predatorManager.prewarmPool();
 
         this.applyQualitySettings();

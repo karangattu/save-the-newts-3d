@@ -3,21 +3,20 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { rigStaticModel, applyAttackPose, resetPose } from './predatorRig.js';
 
-// Low-poly CC-BY 3.0 models from Poly Pizza ("Black bear" and "Cougar", Poly by Google).
-// See README.md for attribution.
+// Original wildlife meshes with a baked coat, roughness map and facial regions.
 const MODEL_SOURCES = {
     'mountain lion': {
         url: 'assets/models/mountain-lion.glb',
         height: 1.15,
-        lightColor: 0xffc27a,
-        lightIntensity: 1.1,
+        lightColor: 0xffe1be,
+        lightIntensity: 2.3,
         lightDistance: 6
     },
     bear: {
         url: 'assets/models/black-bear.glb',
         height: 1.8,
-        lightColor: 0xff9b66,
-        lightIntensity: 1.4,
+        lightColor: 0xffe4c5,
+        lightIntensity: 7.5,
         lightDistance: 7
     }
 };
@@ -29,8 +28,9 @@ async function loadTemplate(loader, type) {
 }
 
 export class PredatorManager {
-    constructor(scene, camera, groundHeight = () => 0) {
+    constructor(scene, camera, groundHeight = () => 0, flashlightLights = []) {
         this.groundHeight = groundHeight;
+        this.flashlightLights = flashlightLights;
         this.scene = scene;
         this.camera = camera;
         this.activePredator = null;
@@ -84,12 +84,12 @@ export class PredatorManager {
 
         const config = MODEL_SOURCES[type];
         const light = new THREE.PointLight(config.lightColor, config.lightIntensity, config.lightDistance);
-        light.position.set(0, config.height * 0.62, rig.box.max.z * 0.85 + 0.55);
+        light.position.set(config.height * 0.44, config.height * 1.18, rig.box.max.z + config.height * 0.78);
         inner.add(light);
 
         // Cool fill light keeps dark fur readable without flattening the night scene.
-        const fill = new THREE.PointLight(0x9db9d6, type === 'bear' ? 8 : 5, 9);
-        fill.position.set(-config.height * 0.9, config.height * 1.25, rig.box.max.z + 1);
+        const fill = new THREE.PointLight(0x9db9d6, type === 'bear' ? 9 : 3.5, 9);
+        fill.position.set(-config.height * 0.88, config.height * 1.4, rig.box.max.z * 0.7);
         inner.add(fill);
 
         wrapper.add(inner);
@@ -435,7 +435,7 @@ export class PredatorManager {
         const frontOffset = rig
             ? rig.box.max.z
             : (isBear ? 1.15 : 0.95);
-        const stopDistance = Math.max(isBear ? 1.6 : 1.25, frontOffset + 0.6);
+        const stopDistance = Math.max(isBear ? 1.6 : 1.25, frontOffset + (isBear ? 0.84 : 0.62));
         const impactPosition = targetGround.clone().addScaledVector(approachDirection, -stopDistance);
         const approachPosition = startPosition.clone().lerp(impactPosition, isBear ? 0.58 : 0.54);
         const impactHeight = isBear ? 0 : 0.22;
@@ -452,6 +452,11 @@ export class PredatorManager {
         const cameraStartQuaternion = this.camera.quaternion.clone();
         const cameraTargetQuaternion = new THREE.Quaternion();
         const cameraFocus = new THREE.Vector3();
+        const muzzle = new THREE.Vector3();
+        const paw = new THREE.Vector3();
+        const jaw = rig?.bones.get('jaw');
+        const beam = this.flashlightLights.map(light => light.intensity);
+        predator.userData.beam = beam;
         const prevPosition = startPosition.clone();
         let travelDistance = 0;
         let pounceProgress = 0;
@@ -524,6 +529,16 @@ export class PredatorManager {
                     turnBias,
                     swipeSide: 1
                 });
+                // Preserve the scripted jump and lift only when a paw would
+                // sink into the road during the crouch, stride or landing.
+                inner.position.y = 0;
+                predator.updateMatrixWorld(true);
+                let floor = ground;
+                for (const index of rig.paws) {
+                    rig.mesh.getVertexPosition(index, paw).applyMatrix4(rig.mesh.matrixWorld);
+                    floor = Math.min(floor, paw.y);
+                }
+                inner.position.y = ground - floor;
             } else if (legs.length) {
                 if (progress < 0.62) {
                     legs.forEach((leg, i) => {
@@ -540,6 +555,15 @@ export class PredatorManager {
                 keyLight.intensity = keyLightBase * (0.65 + 0.8 * THREE.MathUtils.smoothstep(progress, 0.1, 0.85));
             }
 
+            // The road beam would overexpose fur at arm's length. Let the
+            // side lights take over as the player flinches and the animal closes.
+            const flinch = THREE.MathUtils.smoothstep(progress, 0.03, 0.27);
+            const close = THREE.MathUtils.smoothstep(progress, 0.42, 0.78);
+            const exposure = 1 - flinch * (0.91 + 0.085 * close);
+            this.flashlightLights.forEach((light, i) => {
+                light.intensity = beam[i] * exposure;
+            });
+
             predator.lookAt(targetGround.x, predator.position.y, targetGround.z);
 
             const rearBoost = isBear ? THREE.MathUtils.smoothstep(progress, 0.54, 0.72) * 0.04 : 0;
@@ -549,6 +573,12 @@ export class PredatorManager {
                 ground + animalHeight * (0.55 + rearBoost) + (predator.position.y - ground) * 0.25,
                 predator.position.z
             );
+            // Track the hinge, which follows the skull without bobbing as
+            // the mouth opens. Ease from a full-body view into the lunge.
+            if (jaw) {
+                jaw.getWorldPosition(muzzle);
+                cameraFocus.lerp(muzzle, THREE.MathUtils.smoothstep(progress, 0.34, 0.78));
+            }
             this.camera.lookAt(cameraFocus);
             cameraTargetQuaternion.copy(this.camera.quaternion);
             const revealProgress = THREE.MathUtils.smoothstep(progress, 0, 0.16);
@@ -602,6 +632,11 @@ export class PredatorManager {
         }
 
         if (this.activePredator) {
+            const { beam } = this.activePredator.userData;
+            if (beam) {
+                this.flashlightLights.forEach((light, i) => { light.intensity = beam[i]; });
+                delete this.activePredator.userData.beam;
+            }
             this.releasePredator(this.activePredator);
             this.activePredator = null;
         }
