@@ -19,76 +19,60 @@
 <body>
     <!-- Start Screen -->
     <div id="start-screen" class="overlay">
-        <div class="overlay-content">
-            <h1><svg class="flashlight-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50" width="44"
-                    height="22">
-                    <rect x="4" y="15" width="36" height="20" rx="3" fill="#ffd700" />
-                    <rect x="24" y="11" width="10" height="4" rx="1.5" fill="#e6c200" />
-                    <path d="M40 13 L40 37 L70 42 L70 8 Z" fill="#ffd700" />
-                    <rect x="70" y="7" width="4" height="36" rx="2" fill="#e6c200" />
-                    <line x1="76" y1="16" x2="88" y2="10" stroke="#ffd700" stroke-width="2" stroke-linecap="round"
-                        opacity="0.45" />
-                    <line x1="76" y1="25" x2="90" y2="25" stroke="#ffd700" stroke-width="2" stroke-linecap="round"
-                        opacity="0.45" />
-                    <line x1="76" y1="34" x2="88" y2="40" stroke="#ffd700" stroke-width="2" stroke-linecap="round"
-                        opacity="0.45" />
-                </svg> Save the Newts 3D</h1>
-            <p class="subtitle">Alma Bridge Road · Los Gatos, California</p>
+        <picture class="start-poster" aria-hidden="true">
+            <source media="(orientation: portrait)" srcset="assets/poster-portrait.webp" type="image/webp" width="900" height="1600">
+            <img src="assets/poster-landscape.webp" alt="" width="1600" height="900" fetchpriority="high" decoding="async">
+        </picture>
+        <div class="start-scrim" aria-hidden="true"></div>
+        <div class="start-shell">
+            <header class="start-hero">
+                <p class="start-eyebrow">Alma Bridge Road · Los Gatos, CA</p>
+                <h1><svg class="flashlight-icon" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50" width="44"
+                        height="22">
+                        <rect x="4" y="15" width="36" height="20" rx="3" fill="#ffd700" />
+                        <rect x="24" y="11" width="10" height="4" rx="1.5" fill="#e6c200" />
+                        <path d="M40 13 L40 37 L70 42 L70 8 Z" fill="#ffd700" />
+                        <rect x="70" y="7" width="4" height="36" rx="2" fill="#e6c200" />
+                        <line x1="76" y1="16" x2="88" y2="10" stroke="#ffd700" stroke-width="2" stroke-linecap="round"
+                            opacity="0.45" />
+                        <line x1="76" y1="25" x2="90" y2="25" stroke="#ffd700" stroke-width="2" stroke-linecap="round"
+                            opacity="0.45" />
+                        <line x1="76" y1="34" x2="88" y2="40" stroke="#ffd700" stroke-width="2" stroke-linecap="round"
+                            opacity="0.45" />
+                    </svg> Save the Newts 3D</h1>
+                <p class="subtitle">Rescue California newts crossing the canyon road — dodge traffic, watch the woods, and keep your light alive.</p>
+            </header>
 
-            <div class="instructions minimal">
-                <div class="instructions-grid">
-                    <div class="instruction-card">
-                        <div class="card-icon"><i class="fas fa-arrows-alt"></i></div>
-                        <div class="card-info">
-                            <span class="action-label">Move</span>
-                            <span class="action-keys">
-                                <kbd class="keycap">W</kbd><kbd class="keycap">A</kbd><kbd class="keycap">S</kbd><kbd class="keycap">D</kbd>
-                                <span class="divider">/</span> Joystick
-                            </span>
-                        </div>
+            <footer class="start-dock">
+                <ul class="controls-strip" aria-label="Quick controls">
+                    <li>
+                        <span class="strip-label"><i class="fas fa-arrows-alt" aria-hidden="true"></i> Move</span>
+                        <span class="strip-value"><kbd class="keycap">WASD</kbd> / Joystick</span>
+                    </li>
+                    <li>
+                        <span class="strip-label"><i class="fas fa-eye" aria-hidden="true"></i> Look</span>
+                        <span class="strip-value">Mouse / Swipe</span>
+                    </li>
+                    <li>
+                        <span class="strip-label"><i class="fas fa-lightbulb" aria-hidden="true"></i> Light</span>
+                        <span class="strip-value"><kbd class="keycap">F</kbd> / Button</span>
+                    </li>
+                    <li>
+                        <span class="strip-label"><i class="fas fa-frog" aria-hidden="true"></i> Rescue</span>
+                        <span class="strip-value">Walk over newts (+8% battery)</span>
+                    </li>
+                </ul>
+
+                <div class="start-actions">
+                    <div class="button-row">
+                        <button type="button" id="start-button"><i class="fas fa-play" aria-hidden="true"></i> Start Game</button>
+                        <button type="button" id="how-to-play-btn"><i class="fas fa-circle-question" aria-hidden="true"></i> How to Play</button>
+                        <button type="button" id="view-leaderboard-btn"><i class="fas fa-trophy" aria-hidden="true"></i> Leaderboard</button>
+                        <button type="button" id="fullscreen-start-btn"><i class="fas fa-expand" aria-hidden="true"></i> Fullscreen</button>
                     </div>
-                    <div class="instruction-card">
-                        <div class="card-icon"><i class="fas fa-eye"></i></div>
-                        <div class="card-info">
-                            <span class="action-label">Look</span>
-                            <span class="action-keys">Mouse <span class="divider">/</span> Swipe</span>
-                        </div>
-                    </div>
-                    <div class="instruction-card">
-                        <div class="card-icon"><i class="fas fa-lightbulb"></i></div>
-                        <div class="card-info">
-                            <span class="action-label">Flashlight</span>
-                            <span class="action-keys">
-                                <kbd class="keycap">F</kbd>
-                                <span class="divider">/</span> Light Button
-                            </span>
-                        </div>
-                    </div>
-                    <div class="instruction-card">
-                        <div class="card-icon"><i class="fas fa-frog"></i></div>
-                        <div class="card-info">
-                            <span class="action-label">Rescue</span>
-                            <span class="action-keys">Walk over newts</span>
-                        </div>
-                    </div>
+                    <p class="sound-cue"><i class="fas fa-volume-up" aria-hidden="true"></i> Sound on for traffic &amp; wildlife cues</p>
                 </div>
-                <div class="tip-banner">
-                    <i class="fas fa-exclamation-triangle"></i>
-                    <span>Avoid traffic. Battery refills on rescue. Toggle light to save battery!</span>
-                </div>
-            </div>
-
-            <div class="sound-notice">
-                <i class="fas fa-volume-up pulse-icon"></i>
-                <span>Turn on sound for best experience</span>
-            </div>
-
-            <div class="button-row">
-                <button id="start-button"><i class="fas fa-play"></i> Start Game</button>
-                <button id="view-leaderboard-btn"><i class="fas fa-trophy"></i> Leaderboard</button>
-                <button id="fullscreen-start-btn"><i class="fas fa-expand"></i> Fullscreen</button>
-            </div>
-            <p class="model-credits">Animal models: Poly by Google via <a href="https://poly.pizza/" target="_blank" rel="noopener">Poly Pizza</a> (CC-BY 3.0)</p>
+            </footer>
         </div>
     </div>
 
@@ -147,6 +131,41 @@
             <button id="close-leaderboard-btn"><i class="fas fa-times"></i> Close</button>
         </div>
     </div>
+
+    <dialog id="how-to-play-dialog" class="how-to-play-dialog" closedby="any" aria-labelledby="how-to-play-title">
+        <header class="how-to-play-header">
+            <h1 id="how-to-play-title"><i class="fas fa-circle-question" aria-hidden="true"></i> How to Play</h1>
+            <form method="dialog">
+                <button type="submit" class="dialog-close-btn" aria-label="Close how to play">
+                    <i class="fas fa-times" aria-hidden="true"></i>
+                </button>
+            </form>
+        </header>
+        <div class="how-to-play-sections">
+            <section class="guide-block">
+                <h2><i class="fas fa-frog" aria-hidden="true"></i> Mission</h2>
+                <p>Walk over California newts crossing Alma Bridge Road to rescue them and recharge <strong>+8%</strong> flashlight battery. Advance through Clear Night, Twilight Road, Storm Road, and Endless Mode.</p>
+            </section>
+            <section class="guide-block">
+                <h2><i class="fas fa-gamepad" aria-hidden="true"></i> Controls</h2>
+                <ul>
+                    <li><strong>Desktop:</strong> <kbd class="keycap">W</kbd><kbd class="keycap">A</kbd><kbd class="keycap">S</kbd><kbd class="keycap">D</kbd> move, <strong>Mouse</strong> look, <kbd class="keycap">F</kbd> toggle flashlight (Gamepad supported).</li>
+                    <li><strong>Mobile:</strong> Left <strong>Joystick</strong> move, right-side <strong>Swipe</strong> look, <strong>Light</strong> button toggles beam.</li>
+                </ul>
+            </section>
+            <section class="guide-block">
+                <h2><i class="fas fa-paw" aria-hidden="true"></i> Hazards</h2>
+                <ul>
+                    <li><strong>Traffic:</strong> Stay alert for oncoming and stealth cars along the bend.</li>
+                    <li><strong>Battery:</strong> Your beam drains steadily — toggle it off between crossings to save power.</li>
+                    <li><strong>Wildlife:</strong> Don't stray too far off the road — mountain lions prowl the cliff side and black bears lurk in the reservoir woods. Sound on helps you hear traffic and wildlife cues.</li>
+                </ul>
+            </section>
+        </div>
+        <form method="dialog" class="how-to-play-footer">
+            <button type="submit" autofocus>Got It</button>
+        </form>
+    </dialog>
 
     <!-- HUD -->
     <div id="hud" class="hidden">

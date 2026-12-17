@@ -37,6 +37,8 @@ export class UIManager {
         this.startButton = document.getElementById('start-button');
         this.restartButton = document.getElementById('restart-button');
         this.flashlightToggleBtn = document.getElementById('flashlight-toggle-btn');
+        this.howToPlayBtn = document.getElementById('how-to-play-btn');
+        this.howToPlayDialog = document.getElementById('how-to-play-dialog');
 
         // Mobile detection
         this.isMobile = this.detectMobile();
@@ -103,6 +105,29 @@ export class UIManager {
 
         if (this.fullscreenStartBtn) {
             this.fullscreenStartBtn.addEventListener('click', toggleFullscreen);
+        }
+        if (this.howToPlayBtn && this.howToPlayDialog) {
+            this.howToPlayBtn.addEventListener('click', () => {
+                this.hapticLight();
+                if (!this.howToPlayDialog.open) {
+                    this.howToPlayDialog.showModal();
+                }
+            });
+            if (!('closedBy' in HTMLDialogElement.prototype)) {
+                const isOutsideDialog = (e) => {
+                    const r = this.howToPlayDialog.getBoundingClientRect();
+                    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+                };
+                let pressedOutside = false;
+                this.howToPlayDialog.addEventListener('pointerdown', (e) => {
+                    pressedOutside = isOutsideDialog(e);
+                });
+                this.howToPlayDialog.addEventListener('pointerup', (e) => {
+                    if (pressedOutside && isOutsideDialog(e)) {
+                        this.howToPlayDialog.close();
+                    }
+                });
+            }
         }
         if (this.fullscreenBtn) {
             this.fullscreenBtn.addEventListener('click', toggleFullscreen);
@@ -370,6 +395,9 @@ export class UIManager {
     }
 
     hideStartScreen() {
+        if (this.howToPlayDialog && this.howToPlayDialog.open) {
+            this.howToPlayDialog.close();
+        }
         this.startScreen.classList.add('hidden');
     }
 
