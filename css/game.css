@@ -4,6 +4,10 @@
     box-sizing: border-box;
 }
 
+:root {
+    --flashlight-size: 80px;
+}
+
 body {
     overflow: hidden;
     background: #000;
@@ -1094,21 +1098,20 @@ body[data-level="3"] #color-grade {
 
 #mobile-buttons {
     position: absolute;
-    bottom: 30px;
-    right: 30px;
+    top: max(16px, env(safe-area-inset-top, 16px));
+    right: 16px;
     display: flex;
     flex-direction: column;
     gap: 15px;
     pointer-events: auto;
     z-index: 2;
-    padding-bottom: env(safe-area-inset-bottom, 0px);
     padding-right: env(safe-area-inset-right, 0px);
 }
 
 /* Flashlight toggle button */
 #flashlight-toggle-btn {
-    width: 80px;
-    height: 80px;
+    width: var(--flashlight-size);
+    height: var(--flashlight-size);
     border-radius: 50%;
     background: linear-gradient(135deg, rgba(255, 200, 50, 0.5), rgba(255, 140, 0, 0.5));
     -webkit-backdrop-filter: blur(10px);
@@ -1752,14 +1755,13 @@ body[data-level="3"] #color-grade {
     }
 
     #mobile-buttons {
-        bottom: 12px;
+        top: max(6px, env(safe-area-inset-top, 6px));
         right: 16px;
         gap: 10px;
     }
 
-    #flashlight-toggle-btn {
-        width: 60px;
-        height: 60px;
+    :root {
+        --flashlight-size: 60px;
     }
 
     #flashlight-toggle-btn i {
@@ -1923,9 +1925,8 @@ body[data-level="3"] #color-grade {
         height: 48px;
     }
 
-    #flashlight-toggle-btn {
-        width: 68px;
-        height: 68px;
+    :root {
+        --flashlight-size: 68px;
     }
 
     #rescue-button {
@@ -1944,7 +1945,7 @@ body[data-level="3"] #color-grade {
     }
 
     #mobile-buttons {
-        bottom: 20px;
+        top: max(12px, env(safe-area-inset-top, 12px));
         right: 20px;
     }
 
@@ -2104,6 +2105,24 @@ body[data-level="3"] #color-grade {
 
 #level-indicator i {
     margin-right: 8px;
+}
+
+/* On phones/tablets the flashlight toggle sits in the top-right corner, so
+   drop the level pill below it and keep the HUD row clear of the button. */
+@media (pointer: coarse) {
+    #hud {
+        right: calc(var(--flashlight-size) + 36px);
+    }
+
+    #level-indicator {
+        top: calc(max(16px, env(safe-area-inset-top, 16px)) + var(--flashlight-size) + 10px);
+    }
+}
+
+@media (pointer: coarse) and (max-height: 500px) {
+    #level-indicator {
+        top: calc(max(6px, env(safe-area-inset-top, 6px)) + var(--flashlight-size) + 10px);
+    }
 }
 
 /* Chapter artwork fills the viewport. Keep type out of the focal area. */
