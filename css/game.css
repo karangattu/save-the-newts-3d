@@ -1648,30 +1648,6 @@ body[data-level="3"] #color-grade {
         padding: 6px 12px;
     }
 
-    #level-start-message {
-        width: 90vw;
-        height: 55vw;
-        max-width: 400px;
-        max-height: 260px;
-    }
-
-    .level-start-content {
-        padding: 20px;
-    }
-
-    .level-start-content h2 {
-        font-size: 1.4rem;
-    }
-
-    .level-start-content p {
-        font-size: 0.8rem;
-    }
-
-    .level-badge {
-        font-size: 0.65rem;
-        padding: 3px 10px;
-    }
-
     #machinery-accident .machinery-icon {
         font-size: 5rem;
     }
@@ -1818,22 +1794,6 @@ body[data-level="3"] #color-grade {
         bottom: 90px;
         font-size: 0.9rem;
         padding: 8px 16px;
-    }
-
-    #level-start-message {
-        width: 50vw;
-        height: 60vh;
-        max-width: 340px;
-        max-height: 240px;
-    }
-
-    .level-start-content {
-        padding: 15px;
-    }
-
-    .level-start-content h2 {
-        font-size: 1.2rem;
-        letter-spacing: 2px;
     }
 
     .overlay-content {
@@ -2146,119 +2106,124 @@ body[data-level="3"] #color-grade {
     margin-right: 8px;
 }
 
-/* Level Start Message */
+/* Chapter artwork fills the viewport. Keep type out of the focal area. */
 #level-start-message {
+    --accent: #ffd150;
     position: fixed;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%) scale(0.9);
-    width: 600px;
-    height: 400px;
-    background: #000;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 4px;
-    text-align: center;
-    z-index: 100;
-    opacity: 0;
-    pointer-events: none;
-    overflow: hidden;
+    inset: 0;
+    z-index: 1000; /* Stay above the portrait rotation hint through the fade. */
     display: flex;
-    flex-direction: column;
-    justify-content: flex-end;
-    box-shadow: 0 30px 60px rgba(0, 0, 0, 0.8);
+    align-items: center;
+    padding: 5vh max(7vw, env(safe-area-inset-left));
+    overflow: hidden;
+    background: #04070b;
+    opacity: 0;
+    transition: opacity 400ms ease;
 }
+
+#level-start-message.show {
+    opacity: 1;
+}
+
+#level-start-message.level-1 { --art: url('../assets/levels/clear-night.webp'); }
+#level-start-message.level-2 { --art: url('../assets/levels/twilight-road.webp'); --accent: #ffb477; }
+#level-start-message.level-3 { --art: url('../assets/levels/storm-road.webp'); --accent: #79ebec; }
+#level-start-message.wave { --art: url('../assets/levels/endless.webp'); --accent: #ff857b; }
 
 #level-start-message::before {
     content: "";
     position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    background-size: cover;
-    background-position: center;
-    z-index: -1;
-    filter: brightness(0.7);
+    inset: 0;
+    background: linear-gradient(90deg, #03070ced, #03070c94 30%, transparent 60%),
+        var(--art) 65% 54% / cover;
+    animation: chapter-reveal 4.2s ease-out both;
 }
 
-#level-start-message.level-1::before {
-    background-image: url('../assets/level1.png');
-}
-
-#level-start-message.level-2::before {
-    background-image: url('../assets/level2.png');
-}
-
-#level-start-message.level-3::before {
-    background-image: url('../assets/level3.png');
-}
-
-#level-start-message.wave::before {
-    background-image: url('../assets/poster.png');
-}
-
-#level-start-message.show {
-    animation: level-poster-appear 4s ease-in-out forwards;
-}
-
-@keyframes level-poster-appear {
-    0% {
-        opacity: 0;
-        transform: translate(-50%, -45%) scale(0.95);
-    }
-
-    15% {
-        opacity: 1;
-        transform: translate(-50%, -50%) scale(1);
-    }
-
-    85% {
-        opacity: 1;
-        transform: translate(-50%, -50%) scale(1);
-    }
-
-    100% {
-        opacity: 0;
-        transform: translate(-50%, -55%) scale(1.05);
-    }
+@keyframes chapter-reveal {
+    from { transform: scale(1.055); }
+    to { transform: scale(1); }
 }
 
 .level-start-content {
-    background: linear-gradient(to top, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0) 100%);
-    padding: 40px;
-    width: 100%;
+    position: relative;
+    text-shadow: 0 2px 16px #000a;
 }
 
 .level-badge {
-    display: inline-block;
-    background: transparent;
-    color: #ffd700;
-    border: 1px solid #ffd700;
-    padding: 4px 12px;
-    border-radius: 2px;
-    font-size: 0.75rem;
-    font-weight: bold;
-    letter-spacing: 2px;
-    margin-bottom: 10px;
+    display: flex;
+    align-items: center;
+    gap: 0.8em;
+    color: var(--accent);
+    font-size: clamp(12px, 1.2vw, 22px);
+    font-weight: 800;
+    letter-spacing: 0.22em;
     text-transform: uppercase;
+}
+
+.level-badge i {
+    font-size: 1.25em;
+    margin: 0;
+}
+
+.level-badge::after {
+    content: "";
+    width: 4em;
+    height: 2px;
+    background: currentColor;
 }
 
 .level-start-content h2 {
-    font-size: 2rem;
-    color: #fff;
-    margin: 0 0 5px 0;
-    font-weight: 300;
-    letter-spacing: 3px;
-    text-transform: uppercase;
+    margin: 0.2em 0 0.45em -0.04em;
+    font-size: clamp(36px, min(6.3vw, 13vh), 130px);
+    line-height: 1;
+    letter-spacing: -0.055em;
+    font-weight: 900;
 }
 
-.level-start-content p {
-    font-size: 0.9rem;
-    color: #ccc;
-    margin: 0;
-    font-weight: 400;
-    font-style: italic;
-    opacity: 0.8;
+.level-goal {
+    font-size: clamp(18px, 2vw, 40px);
+    font-weight: 650;
+}
+
+.level-goal strong {
+    color: var(--accent);
+    font-weight: 800;
+}
+
+.level-hint {
+    margin-top: 0.4em;
+    max-width: 40vw;
+    font-size: clamp(14px, 1.35vw, 26px);
+    line-height: 1.4;
+    color: #e0e3ec;
+}
+
+@media (orientation: portrait) {
+    #level-start-message {
+        align-items: flex-end;
+        padding-bottom: 9vh;
+    }
+
+    #level-start-message::before {
+        background: linear-gradient(0deg, #04070b 22%, transparent 54%),
+            var(--art) 72% 0 / auto 72% no-repeat;
+    }
+
+    .level-start-content h2 { font-size: 10vw; }
+    .level-hint { max-width: 85vw; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #level-start-message::before { animation: none; }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+    .onboarding-content { max-width: 95vw; padding: 12px; }
+    .onboarding-tips { flex-direction: row; gap: 8px; margin-bottom: 16px; }
+    .onboarding-content h2 { margin-bottom: 16px; }
+    .tip { flex: 1; flex-direction: column; gap: 8px; padding: 10px; text-align: center; }
+    .tip-icon { height: 32px; width: 32px; font-size: 1rem; }
+    .tip-icon i { margin: 0; }
 }
 
 /* Machinery Accident Overlay */

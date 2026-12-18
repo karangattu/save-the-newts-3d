@@ -1,4 +1,6 @@
 // ui.js - HUD and UI management
+import { getChapter } from './chapters.js';
+
 export class UIManager {
     constructor() {
         // Get DOM elements
@@ -328,55 +330,32 @@ export class UIManager {
     }
 
     showLevelStartMessage(level) {
-        const message = document.createElement('div');
+        const { title, icon, hint, goal, wave } = getChapter(level);
+        const number = String(wave || level).padStart(2, '0');
+        const message = document.createElement('section');
         message.id = 'level-start-message';
-
-        let levelName = '';
-        let levelDescription = '';
-        let badge = '';
-        let levelClass = '';
-
-        if (level === 1) {
-            levelName = 'Clear Night';
-            levelDescription = 'Watch for newts at the Limekiln Creek bend.';
-            badge = 'Level 01';
-            levelClass = 'level-1';
-        } else if (level === 2) {
-            levelName = 'Twilight Road';
-            levelDescription = 'Dusk falls on the reservoir — owls are watching.';
-            badge = 'Level 02';
-            levelClass = 'level-2';
-        } else if (level === 3) {
-            levelName = 'Storm Road';
-            levelDescription = 'Rain and wind batter the road — visibility is low!';
-            badge = 'Level 03';
-            levelClass = 'level-3';
-        } else {
-            const wave = level - 3;
-            levelName = 'Endless Mode';
-            levelDescription = `Wave ${wave} - Survival is the only goal.`;
-            badge = `Wave ${wave.toString().padStart(2, '0')}`;
-            levelClass = 'wave';
-        }
-
-        message.className = levelClass;
+        message.className = wave ? 'wave' : 'level-' + level;
+        message.setAttribute('role', 'status');
         message.innerHTML = `
             <div class="level-start-content">
-                <div class="level-badge">${badge}</div>
-                <h2>${levelName}</h2>
-                <p>${levelDescription}</p>
+                <div class="level-badge"><i class="fas fa-${icon}" aria-hidden="true"></i>${wave ? 'Wave' : 'Level'} ${number}</div>
+                <h2>${title}</h2>
+                <p class="level-goal">Rescue <strong>${goal} newts</strong></p>
+                <p class="level-hint">${hint}</p>
             </div>
         `;
         document.body.appendChild(message);
-
-        // Animate in
-        setTimeout(() => message.classList.add('show'), 50);
-
-        // Remove after delay
-        setTimeout(() => {
-            message.classList.remove('show');
-            setTimeout(() => message.remove(), 500);
-        }, 3600);
+        // The simulation stays suspended until the entire fade has finished.
+        return new Promise(resolve => {
+            requestAnimationFrame(() => message.classList.add('show'));
+            setTimeout(() => {
+                message.classList.remove('show');
+                setTimeout(() => {
+                    message.remove();
+                    resolve();
+                }, 450);
+            }, 3600);
+        });
     }
 
     showRescueFeedback() {
@@ -770,20 +749,19 @@ export class UIManager {
         `;
         document.body.appendChild(overlay);
 
-        const dismissBtn = document.getElementById('onboarding-dismiss');
-        dismissBtn.addEventListener('click', () => {
-            this.hapticLight();
-            overlay.classList.add('fade-out');
-            setTimeout(() => {
-                overlay.remove();
-            }, 300);
-        });
-
-        // Also dismiss on tap outside
-        overlay.addEventListener('click', (e) => {
-            if (e.target === overlay) {
-                dismissBtn.click();
-            }
+        return new Promise(resolve => {
+            const dismissBtn = document.getElementById('onboarding-dismiss');
+            dismissBtn.addEventListener('click', () => {
+                this.hapticLight();
+                overlay.classList.add('fade-out');
+                setTimeout(() => {
+                    overlay.remove();
+                    resolve();
+                }, 300);
+            }, { once: true });
+            overlay.addEventListener('click', event => {
+                if (event.target === overlay) dismissBtn.click();
+            });
         });
     }
 
