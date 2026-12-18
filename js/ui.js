@@ -92,13 +92,49 @@ export class UIManager {
         this.fullscreenStartBtn = document.getElementById('fullscreen-start-btn');
         this.fullscreenBtn = document.getElementById('fullscreen-btn');
 
+        this.autoFullscreenOptOut = false;
+        this.hasUserInteracted = false;
+        this.autoFullscreenWarned = false;
+        this.fullscreenRequestPending = false;
+
+        const enterFullscreen = () => {
+            const el = document.documentElement;
+            if (!el.requestFullscreen || document.fullscreenElement || this.fullscreenRequestPending) {
+                return Promise.resolve(false);
+            }
+            this.fullscreenRequestPending = true;
+            return el.requestFullscreen()
+                .then(() => true)
+                .catch(err => {
+                    // Browsers reject requests without a recent user gesture.
+                    if (!this.autoFullscreenWarned) {
+                        this.autoFullscreenWarned = true;
+                        console.warn(`Fullscreen unavailable: ${err.message} (${err.name})`);
+                    }
+                    return false;
+                })
+                .finally(() => {
+                    this.fullscreenRequestPending = false;
+                });
+        };
+
+        // Phones/tablets go fullscreen by default in landscape. Browsers only
+        // allow that shortly after a tap/click, so retry on interactions and
+        // whenever the device rotates into landscape.
+        const tryAutoFullscreen = () => {
+            if (this.autoFullscreenOptOut || document.fullscreenElement) return;
+            const isTouchDevice = window.matchMedia('(pointer: coarse)').matches || this.isMobile;
+            const isLandscape = window.matchMedia('(orientation: landscape)').matches;
+            if (isTouchDevice && isLandscape) enterFullscreen();
+        };
+
         const toggleFullscreen = () => {
             this.hapticLight();
             if (!document.fullscreenElement) {
-                document.documentElement.requestFullscreen().catch(err => {
-                    console.error(`Error attempting to enable fullscreen: ${err.message} (${err.name})`);
-                });
+                this.autoFullscreenOptOut = false;
+                enterFullscreen();
             } else {
+                this.autoFullscreenOptOut = true;
                 document.exitFullscreen().catch(err => {
                     console.error(`Error exiting fullscreen: ${err.message}`);
                 });
@@ -137,6 +173,12 @@ export class UIManager {
 
         // Keep icons synchronized with fullscreen state
         document.addEventListener('fullscreenchange', () => {
+            if (!document.fullscreenElement) {
+                // Exiting (button, Esc, or Android back) opts out of auto-fullscreen.
+                this.autoFullscreenOptOut = true;
+            } else {
+                this.autoFullscreenWarned = false;
+            }
             const iconClass = document.fullscreenElement ? 'fa-compress' : 'fa-expand';
             if (this.fullscreenStartBtn) {
                 const icon = this.fullscreenStartBtn.querySelector('i');
@@ -151,6 +193,25 @@ export class UIManager {
                 }
             }
         });
+
+        const onUserInteraction = (event) => {
+            this.hasUserInteracted = true;
+            // Let the fullscreen buttons toggle normally instead of flipping
+            // state twice (pointerdown auto-enter, then click toggle-exit).
+            const target = event.target;
+            if (target && target.closest && target.closest('#fullscreen-btn, #fullscreen-start-btn')) {
+                return;
+            }
+            tryAutoFullscreen();
+        };
+        document.addEventListener('pointerdown', onUserInteraction);
+        document.addEventListener('touchstart', onUserInteraction, { passive: true });
+        const landscapeQuery = window.matchMedia('(orientation: landscape)');
+        if (landscapeQuery.addEventListener) {
+            landscapeQuery.addEventListener('change', (event) => {
+                if (event.matches && this.hasUserInteracted) tryAutoFullscreen();
+            });
+        }
     }
 
     detectMobile() {
