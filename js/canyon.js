@@ -29,9 +29,10 @@ export function createSky(level, weather) {
     const sky = new THREE.ShaderMaterial({
         side: THREE.BackSide, depthWrite: false,
         uniforms: {
-            horizon: { value: new THREE.Color([0, 0x314960, 0x954331, 0x27384a][weather]) },
-            zenith: { value: new THREE.Color([0, 0x030918, 0x170e29, 0x050a11][weather]) },
+            horizon: { value: new THREE.Color([0, 0x5077a3, 0xff8444, 0x3a5966][weather]) },
+            zenith: { value: new THREE.Color([0, 0x071434, 0x371644, 0x071422][weather]) },
             storm: { value: weather === 3 ? 1 : 0 },
+            sunset: { value: weather === 2 ? 1 : 0 },
             moon: { value: weather === 1 ? 1 : 0 }
         },
         vertexShader: `
@@ -43,7 +44,7 @@ export function createSky(level, weather) {
         fragmentShader: `
             varying vec3 direction;
             uniform vec3 horizon, zenith;
-            uniform float storm, moon;
+            uniform float storm, moon, sunset;
             float hash(vec2 p) {
                 vec3 q = fract(vec3(p.xyx) * .1031);
                 q += dot(q, q.yzx + 33.33);
@@ -61,13 +62,15 @@ export function createSky(level, weather) {
                 vec2 p = d.xz / (h + .16) * vec2(1.8, 3.5);
                 float cloud = .51*noise(p) + .26*noise(p*2.1) + .14*noise(p*4.2)
                             + .065*noise(p*8.5) + .035*noise(p*17.);
-                float r = distance(d, normalize(vec3(-.23, .32, -1.)));
+                float r = distance(d, normalize(vec3(-.411, .395, -1.)));
                 vec3 sky = mix(zenith, horizon, exp(-h*5.2));
                 vec3 silver = vec3(.68,.85,1.);
                 sky += moon * silver * (.075*exp(-r*9.) + .48*exp(-r*38.)
                        + (1.-smoothstep(.025,.027,r)) * (2.5+noise(d.xy*145.)));
+                sky += sunset * vec3(1., .3, .085) * exp(-r * 3.2) * (1.1 - h);
                 float veil = smoothstep(.27,.82,cloud);
                 sky = mix(sky, zenith + horizon*.10, veil * (.63+.36*storm));
+                sky += sunset * vec3(1.,.22,.06) * exp(-r * 3.) * smoothstep(.48,.6,cloud) * (1.-veil);
                 sky += horizon * .06 * cloud + (hash(gl_FragCoord.xy)-.5)*.002;
                 gl_FragColor = vec4(sky,1.);
                 #include <tonemapping_fragment>
@@ -111,15 +114,52 @@ function terrain(level, random) {
     ground.setIndex(indices);
     ground.computeVertexNormals();
     const bank = add(level, new THREE.Mesh(ground, new THREE.MeshStandardMaterial({
-        ...level.createGrassPBR(), vertexColors: true, roughness: 1
+        ...level.createGrassPBR(), vertexColors: true, roughness: 1, envMap: level.scene.environment
     })));
     bank.receiveShadow = level.highDetail;
 
-    const water = add(level, new THREE.Mesh(new THREE.PlaneGeometry(260, 290),
-        new THREE.MeshStandardMaterial({
-            normalMap: level.createWaterNormalMap(), normalScale: new THREE.Vector2(0.85, 0.46),
-            color: 0x172d34, metalness: 0.48, roughness: 0.19, envMapIntensity: 2.2
-        })));
+    // The lake reflects the sky, distant ridge and moon. Two crossing wave
+    // trains perturb the reflection without rendering the canyon a second time.
+    const waterMaterial = new THREE.ShaderMaterial({
+        uniforms: {
+            ripples: { value: level.createWaterNormalMap() },
+            time: { value: 0 },
+            sky: { value: new THREE.Color([0, 0x577eb7, 0xff8c59, 0x4b727d][level.currentLevel]) },
+            moon: { value: level.currentLevel === 1 ? 1 : 0 },
+            fogColor: { value: level.scene.fog.color },
+            fogDensity: { value: level.scene.fog.density }
+        },
+        vertexShader: `
+            varying vec3 world;
+            void main() {
+                world = (modelMatrix * vec4(position,1.)).xyz;
+                gl_Position = projectionMatrix * viewMatrix * vec4(world,1.);
+            }`,
+        fragmentShader: `
+            varying vec3 world;
+            uniform sampler2D ripples;
+            uniform vec3 sky, fogColor;
+            uniform float time, moon, fogDensity;
+            void main() {
+                vec2 uv = world.xz * vec2(.048, .093);
+                vec2 slope = texture2D(ripples, uv + time * vec2(.016, .026)).rg
+                           + texture2D(ripples, uv * 2.43 - time * .023).rg - 1.;
+                vec3 normal = normalize(vec3(.25*slope.x, 1., .25*slope.y));
+                vec3 view = world - cameraPosition;
+                vec3 ray = reflect(normalize(view), normal);
+                float ridge = .18 + .04*sin(ray.x*15.) + .02*sin(ray.z*41.);
+                float openSky = smoothstep(ridge-.08, ridge+.08, ray.y);
+                float glint = max(dot(ray, normalize(vec3(-.411,.395,-1.))), 0.);
+                vec3 color = sky * (.06 + .31*openSky + .64*pow(glint, 30.));
+                color += moon * vec3(.74,.87,1.) * pow(glint, 540.) * 1.8;
+                float fog = 1. - exp(-dot(view,view)*fogDensity*fogDensity);
+                gl_FragColor = vec4(mix(color,fogColor,fog),1.);
+                #include <tonemapping_fragment>
+                #include <colorspace_fragment>
+            }`
+    });
+    level.waterUniforms = waterMaterial.uniforms;
+    const water = add(level, new THREE.Mesh(new THREE.PlaneGeometry(260, 290), waterMaterial));
     water.name = 'Lexington Reservoir';
     water.rotation.x = -Math.PI / 2;
     water.position.set(-48, -3.2, 40);
@@ -166,10 +206,12 @@ function woodland(level, random) {
     const cards = level.highDetail ? 3 : 2;
     const scrub = level.getScaledCount(1060);
     const wood = add(level, new THREE.InstancedMesh(new THREE.CylinderGeometry(0.49, 1, 1, 6, 1, true),
-        new THREE.MeshStandardMaterial({ ...level.createBarkPBR(), roughness: 0.95 }), trees * (1 + limbs * 2)));
+        new THREE.MeshStandardMaterial({ ...level.createBarkPBR(), roughness: 0.95, envMap: level.scene.environment, envMapIntensity: 2 }), trees * (1 + limbs * 2)));
+    const foliage = leafTexture(level, random);
     const leaves = add(level, new THREE.InstancedMesh(new THREE.PlaneGeometry(),
         new THREE.MeshLambertMaterial({
-            map: leafTexture(level, random), alphaTest: 0.32, side: THREE.DoubleSide
+            map: foliage, emissiveMap: foliage, alphaTest: 0.32, side: THREE.DoubleSide,
+            emissive: new THREE.Color(level.currentLevel === 2 ? 0x180f18 : 0x071629)
         }), (trees * limbs + scrub) * cards));
     wood.castShadow = level.highDetail;
     leaves.castShadow = level.highDetail;
@@ -229,17 +271,66 @@ function woodland(level, random) {
     }
 
     leaves.count = leafIndex;
-    const rocks = add(level, new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0),
-        new THREE.MeshStandardMaterial({ ...level.createRockPBR(), roughness: 1 }), level.getScaledCount(340)));
+    const rocks = add(level, new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, level.highDetail ? 1 : 0),
+        new THREE.MeshStandardMaterial({ ...level.createRockPBR(), roughness: 0.87, envMap: level.scene.environment }), level.getScaledCount(340)));
     rocks.castShadow = level.highDetail;
     for (let i = 0; i < rocks.count; i++) {
-        const d = random() * road.lengthMeters, l = 5.7 + random() ** 2 * 12;
-        const size = 0.09 + random() ** 3 * Math.min(1.3, (l - 5) * 0.4);
+        const d = random() * road.lengthMeters;
+        const l = i % 4 ? 5.7 + random() ** 2 * 12 : -6.7 - random() * 9;
+        const size = 0.09 + random() ** 3 * Math.min(1.3, (Math.abs(l) - 5) * 0.4);
         temp.position.copy(road.offset(d, l, bankHeight(d, l) - size * 0.23));
         temp.rotation.set(random(), random() * 6, random());
         temp.scale.set(size * 1.4, size, size * 1.6);
         temp.updateMatrix();
         rocks.setMatrixAt(i, temp.matrix);
+    }
+}
+
+// Build an irregular, layered evergreen crown once. Each whorl has drooping
+// boughs with a dark underside and a brighter outer edge facing the sky.
+function conifers(level, random) {
+    const vertices = [], colors = [];
+    const tiers = level.highDetail ? 13 : 8;
+    const tint = new THREE.Color(level.currentLevel === 2 ? 0x341f30 : 0x102336);
+    for (let i = 0; i < tiers; i++) {
+        const t = i / tiers;
+        const y = .2 + .78 * t;
+        const radius = .19 * (1 - t) ** .75;
+        const count = 10 - Math.floor(t * 4);
+        for (let j = 0; j < count; j++) {
+            const a = j * 2 * Math.PI / count + i * 2.4;
+            const len = radius * (.43 + random() * .76);
+            const x = Math.cos(a) * len, z = Math.sin(a) * len;
+            const h = y - len * (.04 + random() * .61);
+            const edge = tint.clone().multiplyScalar(.46 + random() * .72);
+            const dark = edge.clone().multiplyScalar(.24);
+            for (const side of [-1, 1]) {
+                vertices.push(0, y + .09, 0, x, h, z,
+                    .62*x + side*.38*z, h - .02, .62*z - side*.38*x);
+                colors.push(...dark, ...edge, ...dark);
+            }
+        }
+    }
+    const crown = new THREE.BufferGeometry();
+    crown.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    crown.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    const count = level.getScaledCount(108);
+    const pines = add(level, new THREE.InstancedMesh(crown,
+        new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }), count));
+    const trunks = add(level, new THREE.InstancedMesh(
+        new THREE.CylinderGeometry(.008, .019, .72, 6).translate(0, .31, 0),
+        new THREE.MeshStandardMaterial({ color: 0x583b2b, envMap: level.scene.environment }), count));
+    const tree = new THREE.Object3D();
+    for (let i = 0; i < count; i++) {
+        const d = random() * level.roadCurve.lengthMeters;
+        const l = 10 + random() * 36;
+        const height = 10 + random() * 15;
+        tree.position.copy(level.roadCurve.offset(d, l, bankHeight(d, l)));
+        tree.rotation.set(0, random() * 6.28, (random() - .5) * .15);
+        tree.scale.setScalar(height);
+        tree.updateMatrix();
+        pines.setMatrixAt(i, tree.matrix);
+        trunks.setMatrixAt(i, tree.matrix);
     }
 }
 
@@ -311,4 +402,5 @@ export function buildCanyon(level) {
     woodland(level, random);
     verge(level, random);
     mist(level, random);
+    conifers(level, random);
 }

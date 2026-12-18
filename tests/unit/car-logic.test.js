@@ -194,10 +194,10 @@ describe('CarManager logic', () => {
         manager.updateLightGlows();
 
         expect(geometry.drawRange.count).toBe(3);
-        expect(positions[0]).toBeCloseTo(12.36);
+        expect(positions[0]).toBeCloseTo(12.45);
         expect(positions[1]).toBeCloseTo(0.7);
         expect(positions[2]).toBeCloseTo(20.62);
-        expect(positions[3]).toBeCloseTo(12.36);
+        expect(positions[3]).toBeCloseTo(12.45);
         expect(positions[4]).toBeCloseTo(0.7);
         expect(positions[5]).toBeCloseTo(19.38);
     });
@@ -205,6 +205,26 @@ describe('CarManager logic', () => {
 
 describe('traffic rendering', () => {
     const manager = new CarManager(new THREE.Scene(), null, { enableDynamicLights: false });
+
+    test('projects two beams for a car, one for a bike and none for stealth traffic', () => {
+        const mesh = new THREE.Group();
+        mesh.rotation.y = Math.PI / 2;
+        manager.cars = [
+            { vehicleType: 'suv', mesh },
+            { vehicleType: 'motorcycle', mesh },
+            { vehicleType: 'car', mesh, isStealth: true }
+        ];
+        manager.updateHeadlightCones();
+        const beams = manager.headlightCones;
+        expect(beams.count).toBe(3);
+        const matrix = new THREE.Matrix4();
+        beams.getMatrixAt(2, matrix);
+        expect(matrix.elements[12]).toBeCloseTo(1.22);
+        expect(matrix.elements[14]).toBeCloseTo(0);
+        manager.cars = [];
+        manager.updateHeadlightCones();
+        expect(beams.count).toBe(0);
+    });
 
     test('windshield and roof face outward', () => {
         const canopy = new THREE.Mesh(manager.createModel3CanopyGeometry(), manager.sharedMaterials.glass);

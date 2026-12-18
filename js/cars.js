@@ -80,7 +80,6 @@ export class CarManager {
         this._coneQuat = new THREE.Quaternion();
         this._coneScl = new THREE.Vector3();
         this._coneMat = new THREE.Matrix4();
-        this._coneOff = new THREE.Matrix4();
         this._coneUp = new THREE.Vector3(0, 1, 0);
         this.headlightCones = null;
         this.initHeadlightCones();
@@ -120,22 +119,36 @@ export class CarManager {
     }
 
     initHeadlightCones() {
-        const capacity = 16; // >= maxCars at any quality level
-        // Trapezoid ribbon: narrow at the bumper, widening down-road.
-        const geo = new THREE.BufferGeometry();
-        const positions = new Float32Array([
-            -0.6, 0, 0,
-             0.6, 0, 0,
-            -1.6, 0, 7,
-             1.6, 0, 7
-        ]);
-        const uvs = new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]);
-        geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-        geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-        geo.setIndex([0, 1, 2, 1, 3, 2]);
-        geo.computeVertexNormals();
+        const capacity = 32; // Two beams per car, one for motorcycles.
+        // A soft pool on the pavement and a tapered volume in the mist share
+        // a single instanced draw. Texture V=1 is the bright end at the lamp.
+        const pool = new THREE.BufferGeometry();
+        pool.setAttribute('position', new THREE.Float32BufferAttribute([
+            -.32, .026, 0, .32, .026, 0,
+            -.84, .026, 1.6, .84, .026, 1.6,
+            -1.95, .026, 9, 1.95, .026, 9
+        ], 3));
+        pool.setAttribute('uv', new THREE.Float32BufferAttribute([0,1, 1,1, 0,.86, 1,.86, 0,0, 1,0], 2));
+        pool.setIndex([0,1,2, 1,3,2, 2,3,4, 3,5,4]);
+        pool.computeVertexNormals();
+        const tint = new THREE.BufferAttribute(new Float32Array(6 * 4), 4);
+        for (let i = 0; i < 6; i++) tint.setXYZW(i, 1, 1, 1, i < 2 ? 0 : .76);
+        pool.setAttribute('color', tint);
+
+        const beam = new THREE.CylinderGeometry(.09, 1.45, 8, 14, 1, true)
+            .rotateX(-Math.PI / 2).translate(0, 0, 4);
+        const { position, uv } = beam.attributes;
+        const scattering = new THREE.BufferAttribute(new Float32Array(position.count * 4), 4);
+        for (let i = 0; i < position.count; i++) {
+            position.setY(i, .7 + position.getY(i) * .48 - position.getZ(i) * .055);
+            uv.setX(i, .5);
+            scattering.setXYZW(i, 1, 1, 1, .085);
+        }
+        beam.setAttribute('color', scattering);
+        const geo = mergeGeometries([pool, beam]);
         const mat = new THREE.MeshBasicMaterial({
             map: this.createConeTexture(),
+            vertexColors: true,
             color: 0xfff2d6,
             transparent: true,
             opacity: 0.5,
@@ -177,10 +190,14 @@ export class CarManager {
             const mesh = car.mesh;
             this._coneQuat.setFromAxisAngle(this._coneUp, mesh.rotation.y);
             this.getConeScale(car.vehicleType, this._coneScl);
-            this._coneOff.makeTranslation(0, 0.12, this.getConeFrontZ(car.vehicleType));
-            this._coneMat.compose(mesh.position, this._coneQuat, this._coneScl).multiply(this._coneOff);
-            this.headlightCones.setMatrixAt(idx, this._coneMat);
-            idx++;
+            const bike = car.vehicleType === VEHICLE_TYPES.MOTORCYCLE;
+            const front = this.getConeFrontZ(car.vehicleType);
+            for (let lamp = 0; lamp < (bike ? 1 : 2) && idx < cap; lamp++) {
+                const x = bike ? 0 : (lamp ? .62 : -.62);
+                this._conePos.set(x, 0, front).applyQuaternion(this._coneQuat).add(mesh.position);
+                this._coneMat.compose(this._conePos, this._coneQuat, this._coneScl);
+                this.headlightCones.setMatrixAt(idx++, this._coneMat);
+            }
         }
         this.headlightCones.count = idx;
         this.headlightCones.instanceMatrix.needsUpdate = true;
@@ -1614,8 +1631,10 @@ export class CarManager {
             const isTruck = car.vehicleType === VEHICLE_TYPES.TRUCK;
             const isSUV = car.vehicleType === VEHICLE_TYPES.SUV;
             const isSedan = car.vehicleType === VEHICLE_TYPES.SEDAN;
-            const frontZ = isSemi ? 4.32 : (isMoto ? 1.2 : (isTruck ? 2.48 : (isSUV ? 2.18 : (isSedan ? 2.38 : 2.36))));
-            const backZ = isSemi ? -6.52 : (isMoto ? -0.95 : (isTruck ? -2.55 : (isSUV ? -2.18 : (isSedan ? -2.38 : -2.36))));
+            // Keep the glow sprites just outside the lamp lenses so the
+            // depth buffer only hides them from behind the vehicle.
+            const frontZ = this.getConeFrontZ(car.vehicleType) + 0.09;
+            const backZ = (isSemi ? -6.52 : (isMoto ? -0.95 : (isTruck ? -2.55 : (isSUV ? -2.18 : (isSedan ? -2.38 : -2.36))))) - 0.09;
             const y = isSemi ? 0.9 : 0.7;
             const headlightOffsets = isMoto ? [0] : [-0.62, 0.62];
             if (idx + headlightOffsets.length + 1 > maxPoints) break;

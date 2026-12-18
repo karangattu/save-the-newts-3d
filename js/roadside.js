@@ -26,10 +26,10 @@ export function buildRoadside(level) {
     const road = level.roadCurve;
     const start = level.levelObjects.length;
     const group = new THREE.Group();
-    const steel = new THREE.MeshStandardMaterial({ color: 0xabb1af, roughness: 0.46, metalness: 0.48 });
-    const wood = new THREE.MeshStandardMaterial({ color: 0x664531, roughness: 0.9 });
+    const steel = new THREE.MeshStandardMaterial({ color: 0xabb1af, roughness: 0.36, metalness: 0.68, envMap: level.scene.environment });
+    const wood = new THREE.MeshStandardMaterial({ color: 0x80543a, roughness: 0.9, envMap: level.scene.environment });
     const cable = new THREE.MeshBasicMaterial({ color: 0x101419 });
-    const ivory = new THREE.MeshStandardMaterial({ color: 0xe1d9c8, roughness: 0.8 });
+    const ivory = new THREE.MeshStandardMaterial({ color: 0xe1d9c8, roughness: 0.8, envMap: level.scene.environment });
     const amber = new THREE.MeshStandardMaterial({ color: 0xffbf44, emissive: 0xff8a17, emissiveIntensity: 0.2 });
     const unit = new THREE.BoxGeometry();
     const up = new THREE.Vector3(0, 1, 0);

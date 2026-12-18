@@ -174,6 +174,7 @@ export class LevelManager {
     
     clearLevel() {
         this.mist = null;
+        this.waterUniforms = null;
         this.levelObjects.forEach(obj => {
             if (typeof obj.traverse === 'function') {
                 obj.traverse(child => {
@@ -232,6 +233,10 @@ export class LevelManager {
 
     updateWeather(deltaTime) {
         this.weatherTime += deltaTime;
+        if (this.waterUniforms) {
+            this.waterUniforms.time.value = this.weatherTime;
+            this.waterUniforms.fogDensity.value = this.scene.fog.density;
+        }
         if (this.mist) this.mist.position.x = Math.sin(this.weatherTime * 0.13) * 2.8;
 
         if (this.weatherTransition) {
@@ -576,9 +581,10 @@ export class LevelManager {
             const v = (y / size) * Math.PI * 2;
             for (let x = 0; x < size; x++) {
                 const u = (x / size) * Math.PI * 2;
-                const w1 = Math.sin(u * 4 + v * 2);
-                const w2 = Math.cos(u * 7 - v * 5) * 0.55;
-                const w3 = Math.sin(u * 11 + v * 9) * 0.25;
+                // Vary the phase across each tile so the lake does not form a grid.
+                const w1 = Math.sin(u * 5 + v * 2 + 2 * Math.sin(u + v * 3) + Math.cos(v * 6));
+                const w2 = Math.cos(u * 7 - v * 5 + 2 * Math.sin(u * 4 - v)) * 0.55;
+                const w3 = Math.sin(u * 13 + v * 11 + Math.cos(u * 3 + v * 7)) * 0.25;
                 heightField[y * size + x] = (w1 + w2 + w3) * 0.35 + 0.5;
             }
         }
@@ -891,6 +897,8 @@ export class LevelManager {
         const usePhysical = this.highDetail || wetness > 0;
         const roadOptions = {
             map: asphaltPBR.map,
+            envMap: this.scene.environment,
+            envMapIntensity: wetness ? 0.08 : 0.06,
             normalMap: asphaltPBR.normalMap,
             normalScale: new THREE.Vector2(0.7, 0.7),
             roughnessMap: asphaltPBR.roughnessMap,
@@ -922,14 +930,22 @@ export class LevelManager {
     createMoths(count = 15) {
         count = this.getScaledCount(count);
 
-        const bodyGeo = new THREE.CapsuleGeometry(0.02, 0.04, 4, 6);
-        const bodyMat = new THREE.MeshStandardMaterial({ color: 0x8a7a6a, roughness: 0.8 });
+        const bodyGeo = new THREE.CapsuleGeometry(0.012, 0.044, 3, 6).rotateX(Math.PI / 2);
+        const bodyMat = new THREE.MeshStandardMaterial({ color: 0x90775c, roughness: 0.8 });
         this.mothBodies = new THREE.InstancedMesh(bodyGeo, bodyMat, count);
 
-        const wingGeo = new THREE.PlaneGeometry(0.06, 0.04);
-        const wingMat = new THREE.MeshStandardMaterial({ color: 0x9a8a7a, transparent: true, opacity: 0.7, side: THREE.DoubleSide });
-        this.mothLeftWings = new THREE.InstancedMesh(wingGeo, wingMat, count);
-        this.mothRightWings = new THREE.InstancedMesh(wingGeo, wingMat.clone(), count);
+        // The two lobes meet at the thorax, so the wing root stays attached
+        // through the full stroke. Mirror the geometry for the opposite wing.
+        const wing = new THREE.BufferGeometry();
+        wing.setAttribute('position', new THREE.Float32BufferAttribute([
+            0, 0, .019, .055, .009, .041, .061, .008, .024, .045, .004, -.006,
+            .042, .002, -.025, .024, 0, -.035, 0, 0, -.018, .024, .009, .004
+        ], 3));
+        wing.setIndex([0,1,7, 1,2,7, 2,3,7, 3,4,7, 4,5,7, 5,6,7, 6,0,7]);
+        wing.computeVertexNormals();
+        const wingMat = new THREE.MeshStandardMaterial({ color: 0xe0c79c, roughness: 0.85, side: THREE.DoubleSide });
+        this.mothLeftWings = new THREE.InstancedMesh(wing, wingMat, count);
+        this.mothRightWings = new THREE.InstancedMesh(wing.clone().scale(-1, 1, 1), wingMat, count);
 
         // Moths flutter constantly; skip frustum culling on the small instanced sets
         this.mothBodies.frustumCulled = false;
@@ -954,44 +970,51 @@ export class LevelManager {
 
     createWesternToads(count = 8) {
         count = this.getScaledCount(count);
+        // Share one vertex-coloured model across the colony. This keeps the
+        // folded limbs and eye detail to a single draw per visible animal.
+        const parts = [];
+        const detail = this.highDetail ? 12 : 8;
+        function oval(color, x, y, z, rx, ry, rz, tilt = 0, segments = 6) {
+            const geo = new THREE.SphereGeometry(1, segments, Math.max(4, segments - 2));
+            geo.scale(rx, ry, rz).rotateZ(tilt).translate(x, y, z);
+            const rgb = new THREE.Color(color);
+            const tint = new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 3), 3);
+            for (let k = 0; k < tint.count; k++) tint.setXYZ(k, rgb.r, rgb.g, rgb.b);
+            geo.setAttribute('color', tint);
+            parts.push(geo);
+        }
+        oval(0x665e39, 0, .075, -.02, .102, .076, .126, 0, detail);
+        oval(0x80734a, 0, .087, .09, .095, .056, .077, 0, detail);
+        oval(0xd4b77e, 0, .055, .102, .081, .032, .067, 0, detail);
+        const stripe = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(0,.11,-.13), new THREE.Vector3(0,.151,-.03),
+            new THREE.Vector3(0,.139,.057), new THREE.Vector3(0,.145,.093)
+        ]);
+        const band = new THREE.TubeGeometry(stripe, 10, .005, 5);
+        const tint = new THREE.BufferAttribute(new Float32Array(band.attributes.position.count * 3), 3);
+        for (let k = 0; k < tint.count; k++) tint.setXYZ(k, .69, .57, .26);
+        band.setAttribute('color', tint);
+        parts.push(band);
+        for (const side of [-1, 1]) {
+            oval(0x504629, side*.09, .057, -.062, .05, .052, .085, side*.32, detail);
+            oval(0x86734b, side*.109, .024, -.06, .038, .025, .079);
+            oval(0x78613f, side*.088, .052, .07, .024, .06, .026, side*.57);
+            oval(0xae925f, side*.117, .012, .094, .028, .012, .043);
+            oval(0x615638, side*.056, .123, .112, .034, .031, .036);
+            oval(0xc19248, side*.058, .131, .137, .022, .019, .015, 0, detail);
+            oval(0x110e09, side*.058, .132, .149, .017, .006, .006);
+            if (this.highDetail) {
+                for (let n = 0; n < 6; n++) {
+                    oval(0x493e2b, side*(.035 + .011*Math.sin(n*3)), .14 - .004*(n-3)**2,
+                        -.102 + n*.028, .012, .009, .014);
+                }
+            }
+        }
+        const model = mergeGeometries(parts);
+        const skin = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .58 });
         for (let i = 0; i < count; i++) {
-            const toadGroup = new THREE.Group();
-
-            const bodyMat = new THREE.MeshStandardMaterial({ color: 0x4a5d32, roughness: 0.75, metalness: 0.05 });
-            const body = new THREE.Mesh(
-                new THREE.SphereGeometry(0.1, this.highDetail ? 16 : 8, this.highDetail ? 12 : 8),
-                bodyMat
-            );
-            body.scale.set(1.2, 0.8, 1.4);
-            body.position.y = 0.07;
-            body.castShadow = this.highDetail;
-            toadGroup.add(body);
-
-            const head = new THREE.Mesh(
-                new THREE.SphereGeometry(0.07, this.highDetail ? 16 : 8, this.highDetail ? 12 : 8),
-                bodyMat
-            );
-            head.scale.set(1.0, 0.7, 0.9);
-            head.position.set(0, 0.08, 0.1);
-            head.castShadow = this.highDetail;
-            toadGroup.add(head);
-
-            const eyeMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.2 });
-            [-0.04, 0.04].forEach(xOff => {
-                const eye = new THREE.Mesh(new THREE.SphereGeometry(0.02, this.highDetail ? 12 : 6, this.highDetail ? 10 : 6), eyeMat);
-                eye.position.set(xOff, 0.12, 0.14);
-                toadGroup.add(eye);
-            });
-
-            // Yellow/cream stripe along the back characteristic of Western Toads
-            const stripeMat = new THREE.MeshStandardMaterial({ color: 0xc8bc7d, roughness: 0.7 });
-            const stripe = new THREE.Mesh(
-                new THREE.BoxGeometry(0.015, 0.02, 0.22),
-                stripeMat
-            );
-            stripe.position.set(0, 0.12, -0.01);
-            toadGroup.add(stripe);
-
+            const toadGroup = new THREE.Mesh(model, skin);
+            toadGroup.castShadow = this.highDetail;
             const side = Math.random() > 0.5 ? -1 : 1;
             const road = this.roadCurve;
             const home = road ? road.offset(THREE.MathUtils.randFloat(road.start, road.end), side * 4.5) : new THREE.Vector3();
@@ -1369,26 +1392,18 @@ export class LevelManager {
             const my = moth.basePos.y + Math.sin(moth.phase * 1.7) * 0.15;
             const mz = moth.basePos.z + Math.cos(moth.phase * 0.8) * moth.radius;
 
-            // Body
             pos.set(mx, my, mz);
-            quat.identity();
+            const heading = Math.atan2(Math.cos(moth.phase), -0.8 * Math.sin(moth.phase * 0.8));
+            euler.set(0, heading, 0, 'YXZ');
+            quat.setFromEuler(euler);
             matrix.compose(pos, quat, scale);
             this.mothBodies.setMatrixAt(moth.index, matrix);
 
-            const wingAngle = Math.sin(moth.phase * 15) * 0.5;
-
-            // Left wing
-            pos.set(mx + 0.03, my, mz);
-            euler.set(0, 0.3 + wingAngle, 0);
-            quat.setFromEuler(euler);
-            matrix.compose(pos, quat, scale);
+            euler.z = 0.24 + Math.sin(moth.phase * 15) * 0.82;
+            matrix.compose(pos, quat.setFromEuler(euler), scale);
             this.mothLeftWings.setMatrixAt(moth.index, matrix);
-
-            // Right wing
-            pos.set(mx - 0.03, my, mz);
-            euler.set(0, -0.3 - wingAngle, 0);
-            quat.setFromEuler(euler);
-            matrix.compose(pos, quat, scale);
+            euler.z *= -1;
+            matrix.compose(pos, quat.setFromEuler(euler), scale);
             this.mothRightWings.setMatrixAt(moth.index, matrix);
         }
 
