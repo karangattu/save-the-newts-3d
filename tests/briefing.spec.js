@@ -1,0 +1,55 @@
+import { test, expect } from '@playwright/test';
+
+test.use({
+    launchOptions: { args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] },
+    viewport: { width: 812, height: 375 }, isMobile: true, hasTouch: true
+});
+
+test('posters, fades and the touch guide suspend play without refilling endless battery', async ({ page }) => {
+    test.slow();
+    await page.goto('http://localhost:3000/?quality=low');
+    await page.clock.install({ time: 0 });
+    await page.clock.pauseAt(60_000);
+    await page.evaluate(() => {
+        const game = window.__game;
+        game.ui.hideStartScreen();
+        game.ui.showGameScreen();
+        game.finalizeGameStart();
+    });
+    const sample = () => page.evaluate(() => {
+        const game = window.__game;
+        game.update(0.1);
+        return [game.state, game.flashlight.battery, game.elapsedTime, game.carManager.spawnTimer];
+    });
+    const frozen = ['briefing', 100, 0, 0];
+    expect(await sample()).toEqual(frozen);
+    await page.clock.runFor(3800);
+    await expect(page.locator('#level-start-message')).toBeAttached();
+    expect(await sample()).toEqual(frozen);
+    await page.clock.runFor(5000);
+    await expect(page.locator('#level-start-message')).not.toBeAttached();
+    expect(await sample()).toEqual(frozen);
+    await page.locator('#onboarding-dismiss').dispatchEvent('click');
+    await page.clock.runFor(200);
+    expect(await sample()).toEqual(frozen);
+    await page.clock.runFor(100);
+    const [state, battery, time] = await sample();
+    expect(state).toBe('playing');
+    expect(battery).toBeLessThan(100);
+    expect(time).toBeCloseTo(0.1);
+    await page.evaluate(async () => {
+        const game = window.__game;
+        game.currentLevel = 3;
+        game.flashlight.battery = 37;
+        await game.loadNextLevel();
+    });
+    await expect(page.locator('.level-goal')).toHaveText('Rescue 11 newts');
+    await page.clock.runFor(3900);
+    expect(await sample()).toEqual(['briefing', 37, time, 0]);
+    await page.clock.runFor(150);
+    const resumed = await sample();
+    expect(resumed[1]).toBeLessThan(37);
+    await page.setViewportSize({ width: 375, height: 812 });
+    await expect(page.locator('#rotate-hint')).toBeVisible();
+    expect(await sample()).toEqual(resumed);
+});

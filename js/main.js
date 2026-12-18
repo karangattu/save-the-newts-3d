@@ -7,6 +7,7 @@ import { NewtManager } from './newts.js';
 import { CarManager } from './cars.js';
 import { AudioManager } from './audio.js';
 import { UIManager } from './ui.js';
+import { getChapter } from './chapters.js';
 import { LeaderboardManager } from './leaderboard.js';
 import { PredatorManager } from './predators.js';
 import { resolveGraphicsProfile } from './quality.js';
@@ -14,15 +15,16 @@ import { resolveGraphicsProfile } from './quality.js';
 class Game {
     constructor() {
         // Game state
-        this.state = 'menu'; // menu, loading, playing, paused, attacked, gameover
+        this.state = 'menu'; // menu, loading, briefing, playing, paused, attacked, gameover
         this.isMobile = false;
         this.isVisibilityPaused = false;
+        this.rotateHint = window.matchMedia('(max-width: 768px) and (orientation: portrait)');
 
         // Level tracking
         this.currentLevel = 1;
         this.levelScore = 0; // Score within current level
         this.totalScore = 0; // Total across levels
-        this.newtsForNextLevel = 3;
+        this.newtsForNextLevel = getChapter(this.currentLevel).goal;
 
         // Timing
         this.clock = null;
@@ -293,7 +295,7 @@ class Game {
             if (this.isVisibilityPaused) {
                 this.audioManager.stopAmbient();
                 this.audioManager.stopLowBatteryWarning();
-            } else if (this.state === 'playing') {
+            } else if (this.state === 'playing' || this.state === 'briefing') {
                 this.audioManager.startAmbient(this.currentLevel);
             }
         });
@@ -310,6 +312,7 @@ class Game {
 
     pauseForMouse(denied = false) {
         if (this.player.isLocked() || this.player.gamepadIndex >= 0) return;
+        if (this.state === 'briefing' && denied) this.captureDenied = true;
         if (this.state === 'playing') {
             this.state = 'paused';
             this.player.stopMoving();
@@ -362,31 +365,43 @@ class Game {
 
         // Update UI
         this.ui.hideGameOver();
-        this.ui.updateBattery(100);
         this.ui.updateScore(0);
         this.ui.updateTime(0);
         this.ui.updateLevel(this.currentLevel);
 
-        // Show mobile onboarding on first play
+        this.ui.hapticMedium();
+        this.audioManager.startAmbient(this.currentLevel);
+        this.newtManager.spawnNewt(this.player.getPosition(), true);
+
+        // Request capture inside the start click, before rendering the reveal.
+        if (!this.isMobile) this.requestMouseControl();
+        this.beginLevel();
+    }
+
+    async beginLevel() {
+        this.state = 'briefing';
+        this.captureDenied = false;
+        this.audioManager.stopLowBatteryWarning();
+        this.player.stopMoving();
+        if (this.player.controls) this.player.controls.enabled = false;
+        this.ui.updateBattery(this.flashlight.getBattery());
+        this.ui.updateFlashlightButton(this.flashlight.isOn);
+
+        // Draw the reveal once. The opaque artwork needs no live WebGL loop.
+        this.flashlight.update(0, this.elapsedTime);
+        this.renderer.render(this.scene, this.camera);
+        await this.ui.showLevelStartMessage(this.currentLevel);
         if (this.isMobile && this.ui.isFirstPlay) {
-            this.ui.showMobileOnboarding();
+            await this.ui.showMobileOnboarding();
             this.ui.markAsPlayed();
         }
 
-        // Haptic feedback for game start
-        this.ui.hapticMedium();
-
-        // Start ambient sounds for the current level (crickets in level 1, rain in level 2)
-        this.audioManager.startAmbient(this.currentLevel);
-
-        this.newtManager.spawnNewt(this.player.getPosition(), true);
-
-        // Show level start poster
-        this.ui.showLevelStartMessage(this.currentLevel);
-
-        // Set state
+        if (this.player.controls) this.player.controls.enabled = true;
+        this.lastTime = performance.now() / 1000;
+        this.smoothedDeltaTime = undefined;
         this.state = 'playing';
-        if (!this.isMobile) this.requestMouseControl();
+        // Capture may have been denied or released during the transition.
+        if (!this.isMobile) this.pauseForMouse(this.captureDenied);
     }
 
     async startGame() {
@@ -399,7 +414,7 @@ class Game {
         this.currentLevel = 1;
         this.levelScore = 0;
         this.totalScore = 0;
-        this.newtsForNextLevel = 3;
+        this.newtsForNextLevel = getChapter(this.currentLevel).goal;
 
         // Reset endless mode multipliers
         this.carManager.setDifficultyMultiplier(1);
@@ -439,17 +454,11 @@ class Game {
         this.totalScore += this.levelScore;
         this.levelScore = 0;
 
-        // Set newt requirements per level
-        if (this.currentLevel === 2) {
-            this.newtsForNextLevel = 5;
-        } else if (this.currentLevel === 3) {
-            this.newtsForNextLevel = 8;
-        }
+        const { goal, wave } = getChapter(this.currentLevel);
+        this.newtsForNextLevel = goal;
 
-        // Endless mode: after level 3, continue on same scene with escalating difficulty
-        if (this.currentLevel > 3) {
-            const wave = this.currentLevel - 3;
-            this.newtsForNextLevel = 8 + wave * 3;
+        // Endless waves continue on the storm road with escalating difficulty.
+        if (wave) {
             this.carManager.setDifficultyMultiplier(1 + wave * 0.15);
             this.newtManager.setSpeedMultiplier(1 + wave * 0.1);
             this.flashlight.setExternalDrainMultiplier(1 + wave * 0.1);
@@ -463,9 +472,7 @@ class Game {
             // Update UI
             this.ui.updateLevel(this.currentLevel);
             this.ui.updateScore(this.totalScore);
-            this.ui.showLevelStartMessage(this.currentLevel);
-
-            this.state = 'playing';
+            this.beginLevel();
             return;
         }
 
@@ -514,16 +521,8 @@ class Game {
         // Update UI
         this.ui.updateLevel(this.currentLevel);
         this.ui.updateScore(this.totalScore);
-        this.ui.showLevelStartMessage(this.currentLevel);
-
-        // Resume ambient audio for the active level
         this.audioManager.startAmbient(this.currentLevel);
-
-        // Set state back to playing
-        this.lastTime = performance.now() / 1000;
-        this.state = 'playing';
-        // Escape may have released the mouse while the next level loaded.
-        if (!this.isMobile) this.pauseForMouse();
+        this.beginLevel();
     }
 
     async prepareLevel() {
@@ -629,8 +628,7 @@ class Game {
     }
 
     update(deltaTime) {
-        if (this.state === 'loading') return;
-        if (this.state !== 'playing') return;
+        if (this.state !== 'playing' || this.rotateHint.matches) return;
 
         // Update elapsed time
         this.elapsedTime += deltaTime;
@@ -905,7 +903,7 @@ class Game {
 
     animate() {
         requestAnimationFrame(() => this.animate());
-        if (this.state === 'menu' || this.state === 'gameover' || this.state === 'loading' || this.state === 'paused') return;
+        if (this.state !== 'playing' && this.state !== 'attacked') return;
 
         const nowMs = performance.now();
         const currentTime = nowMs / 1000;
