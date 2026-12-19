@@ -11,6 +11,7 @@ import { getChapter } from './chapters.js';
 import { LeaderboardManager } from './leaderboard.js';
 import { PredatorManager } from './predators.js';
 import { resolveGraphicsProfile } from './quality.js';
+import { computeResponsiveFov } from './mobileControls.js';
 
 class Game {
     constructor() {
@@ -18,7 +19,6 @@ class Game {
         this.state = 'menu'; // menu, loading, briefing, playing, paused, attacked, gameover
         this.isMobile = false;
         this.isVisibilityPaused = false;
-        this.rotateHint = window.matchMedia('(max-width: 768px) and (orientation: portrait)');
 
         // Level tracking
         this.currentLevel = 1;
@@ -75,8 +75,9 @@ class Game {
 
         // Create scene renderer and camera first
         this.scene = new THREE.Scene();
+        this.baseFov = 75;
         this.camera = new THREE.PerspectiveCamera(
-            75,
+            computeResponsiveFov(window.innerWidth, window.innerHeight, this.baseFov),
             window.innerWidth / window.innerHeight,
             0.25,
             600
@@ -166,13 +167,28 @@ class Game {
         // Append renderer to container
         document.getElementById('game-container').appendChild(this.renderer.domElement);
 
-        // Handle window resize
         window.addEventListener('resize', () => this.onWindowResize());
+        window.addEventListener('orientationchange', () => {
+            this.player.resetTouchState();
+            this.onWindowResize();
+            requestAnimationFrame(() => this.onWindowResize());
+        });
+        if (window.visualViewport) {
+            window.visualViewport.addEventListener('resize', () => this.onWindowResize());
+        }
+    }
+
+    updateCameraProjection() {
+        const width = window.innerWidth;
+        const height = window.innerHeight;
+        if (!width || !height) return;
+        this.camera.aspect = width / height;
+        this.camera.fov = computeResponsiveFov(width, height, this.baseFov);
+        this.camera.updateProjectionMatrix();
     }
 
     onWindowResize() {
-        this.camera.aspect = window.innerWidth / window.innerHeight;
-        this.camera.updateProjectionMatrix();
+        this.updateCameraProjection();
         this.renderer.setSize(window.innerWidth, window.innerHeight);
         this.updatePixelRatio();
     }
@@ -232,11 +248,14 @@ class Game {
     }
 
     setupFlashlightToggle() {
-        // Desktop: F key
         this.player.setFlashlightToggleCallback(() => this.toggleFlashlight());
-
-        // Mobile: button
         this.ui.onFlashlightToggle(() => this.toggleFlashlight());
+        this.ui.onQuickTurn(() => {
+            if (this.state !== 'playing') return;
+            if (this.player.triggerQuickTurn()) {
+                this.ui.hapticQuickTurn();
+            }
+        });
     }
 
     toggleFlashlight() {
@@ -244,12 +263,10 @@ class Game {
 
         const isOn = this.flashlight.toggle();
 
-        // Update mobile button appearance
         this.ui.updateFlashlightButton(isOn);
 
-        // Haptic feedback for mobile
         if (this.isMobile) {
-            this.ui.hapticLight();
+            this.ui.hapticMedium();
         }
     }
 
@@ -289,10 +306,11 @@ class Game {
             window.addEventListener('gamepaddisconnected', () => this.pauseForMouse());
         }
 
-        // Pause heavy updates when tab is hidden (mobile battery + CPU)
         document.addEventListener('visibilitychange', () => {
             this.isVisibilityPaused = document.hidden;
             if (this.isVisibilityPaused) {
+                this.player.stopMoving();
+                this.ui.stopHaptics();
                 this.audioManager.stopAmbient();
                 this.audioManager.stopLowBatteryWarning();
             } else if (this.state === 'playing' || this.state === 'briefing') {
@@ -590,8 +608,12 @@ class Game {
     gameOver(reason) {
         this.state = 'gameover';
 
-        // Haptic feedback for game over
-        this.ui.hapticError();
+        if (reason === 'car' || reason === 'stealth-car') {
+            this.ui.hapticCarHit();
+            this.ui.triggerCarHitEffect();
+        } else {
+            this.ui.hapticError();
+        }
 
         // Stop audio
         this.audioManager.stopAmbient();
@@ -628,7 +650,7 @@ class Game {
     }
 
     update(deltaTime) {
-        if (this.state !== 'playing' || this.rotateHint.matches) return;
+        if (this.state !== 'playing') return;
 
         // Update elapsed time
         this.elapsedTime += deltaTime;
@@ -669,23 +691,22 @@ class Game {
             this.player.getPosition()
         );
 
-        // Handle auto-rescued newts
         if (rescuedNewts && rescuedNewts.length > 0) {
-            rescuedNewts.forEach((newt) => {
+            let hasBonus = false;
+            for (let i = 0; i < rescuedNewts.length; i++) {
+                const newt = rescuedNewts[i];
+                if (newt.isBonus) hasBonus = true;
                 this.audioManager.playRescueSound();
-                this.ui.hapticSuccess();
                 this.ui.showRescueFeedback();
-
-                // Recharge battery on rescue
-                this.flashlight.recharge(8); // +8% battery per newt
+                this.flashlight.recharge(8);
                 this.ui.showBatteryBoost();
-
-                // Rescue celebration particles
                 if (newt.mesh) {
-                    this.newtManager.createRescueEffect(newt.mesh.position);
+                    this.newtManager.createRescueEffect(newt.mesh.position, newt.isBonus);
                 }
                 this.flashlight.pulseOnRescue();
-            });
+            }
+            this.ui.hapticNewtPickup(hasBonus);
+            this.ui.triggerNewtPickupEffect();
 
             // Update score
             this.levelScore += rescuedNewts.length;
@@ -753,14 +774,15 @@ class Game {
 
     applyCameraEffects(deltaTime, isMoving) {
         this.cameraEffectTime += deltaTime;
-        const intensity = isMoving ? 1 : 0.25;
+        const motionScale = this.isMobile ? 0.55 : 1;
+        const intensity = (isMoving ? 1 : 0.25) * motionScale;
         const bob = isMoving
-            ? Math.sin(this.cameraEffectTime * 9) * 0.025 + Math.sin(this.cameraEffectTime * 18) * 0.01
+            ? (Math.sin(this.cameraEffectTime * 9) * 0.025 + Math.sin(this.cameraEffectTime * 18) * 0.01) * motionScale
             : 0;
         this.camera.position.y += bob - this.cameraBobOffset;
         this.cameraBobOffset = bob;
 
-        const stormLean = this.currentLevel === 3 ? Math.sin(this.cameraEffectTime * 0.65) * 0.008 : 0;
+        const stormLean = this.currentLevel === 3 ? Math.sin(this.cameraEffectTime * 0.65) * 0.008 * motionScale : 0;
         this.camera.rotation.z = Math.sin(this.cameraEffectTime * 4.5) * 0.003 * intensity + stormLean;
     }
 

@@ -47,11 +47,11 @@
                 <ul class="controls-strip" aria-label="Quick controls">
                     <li>
                         <span class="strip-label"><i class="fas fa-arrows-alt" aria-hidden="true"></i> Move</span>
-                        <span class="strip-value"><kbd class="keycap">WASD</kbd> / Joystick</span>
+                        <span class="strip-value"><kbd class="keycap">WASD</kbd> / Left Drag</span>
                     </li>
                     <li>
                         <span class="strip-label"><i class="fas fa-eye" aria-hidden="true"></i> Look</span>
-                        <span class="strip-value">Mouse / Swipe</span>
+                        <span class="strip-value">Mouse / Right Swipe</span>
                     </li>
                     <li>
                         <span class="strip-label"><i class="fas fa-lightbulb" aria-hidden="true"></i> Light</span>
@@ -150,7 +150,7 @@
                 <h2><i class="fas fa-gamepad" aria-hidden="true"></i> Controls</h2>
                 <ul>
                     <li><strong>Desktop:</strong> <kbd class="keycap">W</kbd><kbd class="keycap">A</kbd><kbd class="keycap">S</kbd><kbd class="keycap">D</kbd> move, <strong>Mouse</strong> look, <kbd class="keycap">F</kbd> toggle flashlight (Gamepad supported).</li>
-                    <li><strong>Mobile:</strong> Left <strong>Joystick</strong> move, right-side <strong>Swipe</strong> look, <strong>Light</strong> button toggles beam.</li>
+                    <li><strong>Mobile:</strong> Drag left side to move with the floating thumbstick, swipe right to look, tap <strong>180°</strong> to turn around, and tap <strong>Light</strong> to toggle the beam. Works in portrait and landscape.</li>
                 </ul>
             </section>
             <section class="guide-block">
@@ -192,18 +192,23 @@
 
     <!-- Mobile Controls -->
     <div id="mobile-controls" class="hidden">
-        <div id="joystick-container">
+        <div id="touch-surface" aria-hidden="true"></div>
+        <div id="joystick-container" aria-hidden="true">
             <div id="joystick">
+                <div id="joystick-ring"></div>
                 <div id="joystick-knob"></div>
             </div>
         </div>
         <div id="mobile-buttons">
-            <button id="flashlight-toggle-btn" class="mobile-btn">
-                <i class="fas fa-lightbulb"></i>
+            <button type="button" id="quick-turn-btn" class="mobile-btn" aria-label="Turn around 180 degrees">
+                <i class="fas fa-sync-alt" aria-hidden="true"></i>
+                <span class="btn-label">180°</span>
+            </button>
+            <button type="button" id="flashlight-toggle-btn" class="mobile-btn" aria-label="Toggle flashlight">
+                <i class="fas fa-lightbulb" aria-hidden="true"></i>
                 <span class="btn-label">Light</span>
             </button>
         </div>
-        <div id="look-area"></div>
     </div>
 
     <!-- Near-miss vignette effect -->
@@ -211,12 +216,6 @@
 
     <!-- Cheap level color grade; CSS compositing keeps this out of the 3D scene. -->
     <div id="color-grade" aria-hidden="true"></div>
-
-    <!-- Landscape orientation hint for mobile -->
-    <div id="rotate-hint">
-        <i class="fas fa-mobile-alt"></i>
-        <p>Rotate your device to landscape</p>
-    </div>
 
     <!-- Game container -->
     <div id="game-container"></div>

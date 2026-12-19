@@ -45,18 +45,18 @@ test.describe('Start screen poster and guide', () => {
         }
     });
 
-    test('hides rotate-hint while portrait start screen is visible and shows it once hidden', async ({ page }) => {
+    test('does not show a portrait rotation blocker when the start screen is hidden', async ({ page }) => {
         await page.setViewportSize({ width: 390, height: 844 });
         const startScreen = page.locator('#start-screen');
         const rotateHint = page.locator('#rotate-hint');
 
         await expect(startScreen).toBeVisible();
-        await expect(rotateHint).toBeHidden();
+        await expect(rotateHint).toHaveCount(0);
 
         await page.evaluate(() => {
             document.getElementById('start-screen').classList.add('hidden');
         });
-        await expect(rotateHint).toBeVisible();
+        await expect(rotateHint).toHaveCount(0);
     });
 
     test('How to Play modal opens with mission, controls, and hazards and closes cleanly', async ({ page }) => {

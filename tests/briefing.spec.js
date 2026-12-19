@@ -50,6 +50,20 @@ test('posters, fades and the touch guide suspend play without refilling endless 
     const resumed = await sample();
     expect(resumed[1]).toBeLessThan(37);
     await page.setViewportSize({ width: 375, height: 812 });
-    await expect(page.locator('#rotate-hint')).toBeVisible();
-    expect(await sample()).toEqual(resumed);
+    await page.clock.runFor(50);
+    await expect(page.locator('#rotate-hint')).toHaveCount(0);
+    const portrait = await page.evaluate(() => {
+        const game = window.__game;
+        game.update(0.1);
+        return {
+            state: game.state,
+            battery: game.flashlight.battery,
+            elapsedTime: game.elapsedTime,
+            fov: game.camera.fov
+        };
+    });
+    expect(portrait.state).toBe('playing');
+    expect(portrait.battery).toBeLessThan(resumed[1]);
+    expect(portrait.elapsedTime).toBeGreaterThan(resumed[2]);
+    expect(portrait.fov).toBeGreaterThan(75);
 });

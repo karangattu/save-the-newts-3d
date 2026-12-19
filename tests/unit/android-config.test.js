@@ -31,4 +31,11 @@ describe('Android packaging config', () => {
         expect(workflow).toContain('assembleDebug');
         expect(workflow).toContain('softprops/action-gh-release');
     });
+
+    test('Android manifest declares VIBRATE permission and allows both orientations', () => {
+        const manifest = readFileSync(path.join(root, 'android/app/src/main/AndroidManifest.xml'), 'utf8');
+
+        expect(manifest).toContain('android.permission.VIBRATE');
+        expect(manifest).not.toContain('android:screenOrientation');
+    });
 });

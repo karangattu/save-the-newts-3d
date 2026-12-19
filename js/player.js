@@ -1,40 +1,10 @@
 import * as THREE from 'three';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+import { MobileTouchController } from './mobileControls.js';
 
 const GAMEPAD_DEAD_ZONE = 0.15;
 const _forward = new THREE.Vector3();
 const _right = new THREE.Vector3();
-const _up = new THREE.Vector3(0, 1, 0);
-
-// Track the finger that began each gesture, even when another thumb is
-// moving on the other control or the browser reorders its touch list.
-function bindTouchControl(element, start, move, end) {
-    let activeId = null;
-    element.addEventListener('touchstart', event => {
-        event.preventDefault();
-        if (activeId !== null) return;
-        const touch = event.changedTouches[0];
-        activeId = touch.identifier;
-        start(touch);
-    }, { passive: false });
-
-    const handleChange = event => {
-        for (const touch of event.changedTouches) {
-            if (touch.identifier !== activeId) continue;
-            if (event.type === 'touchmove') {
-                event.preventDefault();
-                move(touch);
-            } else {
-                activeId = null;
-                end();
-            }
-            break;
-        }
-    };
-    element.addEventListener('touchmove', handleChange, { passive: false });
-    element.addEventListener('touchend', handleChange);
-    element.addEventListener('touchcancel', handleChange);
-}
 
 export class Player {
     constructor(camera, scene, roadBounds, isMobile = false) {
@@ -43,26 +13,29 @@ export class Player {
         this.roadBounds = roadBounds;
         this.isMobile = isMobile;
 
-        // Movement state
         this.moveForward = false;
         this.moveBackward = false;
         this.moveLeft = false;
         this.moveRight = false;
 
-        // Mobile joystick state
         this.joystickInput = { x: 0, y: 0 };
 
         this.velocity = new THREE.Vector3();
         this.direction = new THREE.Vector3();
 
-        // Player properties
         this.speed = 5.0;
         this.playerHeight = 1.7;
         this.collisionRadius = 0.5;
         this.nearMissRadius = 1.5;
 
-        // Mobile look sensitivity
-        this.lookSensitivity = 0.003;
+        this.minPitch = -1.32;
+        this.maxPitch = 1.15;
+        this.lookInertiaYaw = 0;
+        this.quickTurnRemaining = 0;
+        this.quickTurnElapsed = 0;
+        this.quickTurnDuration = 0.22;
+        this.quickTurnApplied = 0;
+        this.mobileController = null;
         this.euler = new THREE.Euler(0, 0, 0, 'YXZ');
 
         this.gamepadIndex = -1;
@@ -76,7 +49,6 @@ export class Player {
         this.camera.rotation.order = 'YXZ';
         this.camera.up.set(0, 1, 0);
 
-        // Pointer lock controls (desktop only)
         if (!isMobile) {
             this.controls = new PointerLockControls(camera, document.body);
             this.controls.minPolarAngle = 0.08;
@@ -151,74 +123,64 @@ export class Player {
     }
 
     setupMobileControls() {
-        // Joystick
+        const surface = document.getElementById('touch-surface');
+        if (!surface) return;
+        const joystickContainer = document.getElementById('joystick-container');
         const joystick = document.getElementById('joystick');
         const joystickKnob = document.getElementById('joystick-knob');
 
-        if (joystick && joystickKnob) {
-            let joystickCenter = { x: 0, y: 0 };
-            const maxDistance = 35;
+        this.mobileController = new MobileTouchController({
+            surface,
+            joystickContainer,
+            joystick,
+            joystickKnob,
+            onMove: (x, y) => {
+                this.joystickInput.x = x;
+                this.joystickInput.y = y;
+            },
+            onLookStart: () => {
+                this.lookInertiaYaw = 0;
+                this.cancelQuickTurn();
+            },
+            onLook: (deltaYaw, deltaPitch) => {
+                this.applyTouchLook(deltaYaw, deltaPitch);
+            },
+            onLookEnd: (inertiaYaw) => {
+                this.lookInertiaYaw = inertiaYaw;
+            }
+        });
+    }
 
-            const handleJoystickStart = () => {
-                const rect = joystick.getBoundingClientRect();
-                joystickCenter = {
-                    x: rect.left + rect.width / 2,
-                    y: rect.top + rect.height / 2
-                };
-            };
+    applyTouchLook(deltaYaw, deltaPitch) {
+        this.euler.setFromQuaternion(this.camera.quaternion, 'YXZ');
+        this.euler.y += deltaYaw;
+        this.euler.x = Math.max(this.minPitch, Math.min(this.maxPitch, this.euler.x + deltaPitch));
+        this.euler.z = 0;
+        this.camera.quaternion.setFromEuler(this.euler);
+    }
 
-            const handleJoystickMove = touch => {
-                const dx = touch.clientX - joystickCenter.x;
-                const dy = touch.clientY - joystickCenter.y;
+    triggerQuickTurn() {
+        if (this.quickTurnRemaining > 0 && this.quickTurnElapsed < 0.14) return false;
+        this.lookInertiaYaw = 0;
+        this.quickTurnRemaining = Math.PI;
+        this.quickTurnElapsed = 0;
+        this.quickTurnApplied = 0;
+        return true;
+    }
 
-                const distance = Math.min(Math.sqrt(dx * dx + dy * dy), maxDistance);
-                const angle = Math.atan2(dy, dx);
+    cancelQuickTurn() {
+        this.quickTurnRemaining = 0;
+        this.quickTurnElapsed = 0;
+        this.quickTurnApplied = 0;
+    }
 
-                const knobX = Math.cos(angle) * distance;
-                const knobY = Math.sin(angle) * distance;
-
-                joystickKnob.style.transform = `translate(${knobX}px, ${knobY}px)`;
-
-                // Normalize input
-                this.joystickInput.x = knobX / maxDistance;
-                this.joystickInput.y = -knobY / maxDistance; // Invert Y for forward
-            };
-
-            const handleJoystickEnd = () => {
-                joystickKnob.style.transform = 'translate(0, 0)';
-                this.joystickInput = { x: 0, y: 0 };
-            };
-
-            bindTouchControl(joystick, handleJoystickStart, handleJoystickMove, handleJoystickEnd);
-        }
-
-        // Look area (right side of screen)
-        const lookArea = document.getElementById('look-area');
-        if (lookArea) {
-            let lastTouch = null;
-
-            bindTouchControl(lookArea, touch => {
-                lastTouch = touch;
-            }, touch => {
-                const dx = touch.clientX - lastTouch.clientX;
-                const dy = touch.clientY - lastTouch.clientY;
-
-                // Update camera rotation
-                this.euler.setFromQuaternion(this.camera.quaternion, 'YXZ');
-                this.euler.y -= dx * this.lookSensitivity;
-                this.euler.x -= dy * this.lookSensitivity;
-
-                // Clamp vertical look to prevent inversion
-                const maxPitch = Math.PI / 2 - 0.05;
-                this.euler.x = Math.max(-maxPitch, Math.min(maxPitch, this.euler.x));
-                this.euler.z = 0;
-
-                this.camera.quaternion.setFromEuler(this.euler);
-
-                lastTouch = touch;
-            }, () => {
-                lastTouch = null;
-            });
+    resetTouchState() {
+        this.lookInertiaYaw = 0;
+        this.cancelQuickTurn();
+        this.joystickInput.x = 0;
+        this.joystickInput.y = 0;
+        if (this.mobileController) {
+            this.mobileController.reset();
         }
     }
 
@@ -332,8 +294,24 @@ export class Player {
 
         if (!this.isMobile && !this.controls.isLocked && this.gamepadIndex < 0) return false;
 
-        this.velocity.x -= this.velocity.x * 10.0 * deltaTime;
-        this.velocity.z -= this.velocity.z * 10.0 * deltaTime;
+        if (this.quickTurnRemaining > 0) {
+            this.quickTurnElapsed += deltaTime;
+            const t = Math.min(1, this.quickTurnElapsed / this.quickTurnDuration);
+            const eased = 1 - Math.pow(1 - t, 3);
+            const targetApplied = Math.PI * eased;
+            const stepYaw = targetApplied - this.quickTurnApplied;
+            this.quickTurnApplied = targetApplied;
+            this.applyTouchLook(stepYaw, 0);
+            if (t >= 1) {
+                this.cancelQuickTurn();
+            }
+        } else if (Math.abs(this.lookInertiaYaw) > 0.02) {
+            this.applyTouchLook(this.lookInertiaYaw * deltaTime, 0);
+            this.lookInertiaYaw *= Math.exp(-13 * deltaTime);
+            if (Math.abs(this.lookInertiaYaw) <= 0.02) {
+                this.lookInertiaYaw = 0;
+            }
+        }
 
         this.direction.z = Number(this.moveForward) - Number(this.moveBackward);
         this.direction.x = Number(this.moveRight) - Number(this.moveLeft);
@@ -349,26 +327,31 @@ export class Player {
         }
 
         const directionLengthSq = this.direction.lengthSq();
-        const isMoving = directionLengthSq > 0.01;
+        const isMoving = directionLengthSq > 0.0025;
 
-        if (directionLengthSq > 0) {
+        if (directionLengthSq > 1) {
             this.direction.multiplyScalar(1 / Math.sqrt(directionLengthSq));
         }
 
-        // Apply movement
-        if (this.direction.z !== 0) {
-            this.velocity.z -= this.direction.z * this.speed * deltaTime * 10;
-        }
-        if (this.direction.x !== 0) {
-            this.velocity.x -= this.direction.x * this.speed * deltaTime * 10;
+        const targetVx = -this.direction.x * this.speed;
+        const targetVz = -this.direction.z * this.speed;
+        const responsiveness = isMoving ? (this.isMobile ? 14 : 10) : (this.isMobile ? 18 : 10);
+        const blend = 1 - Math.exp(-responsiveness * deltaTime);
+        this.velocity.x += (targetVx - this.velocity.x) * blend;
+        this.velocity.z += (targetVz - this.velocity.z) * blend;
+
+        if (!isMoving) {
+            if (Math.abs(this.velocity.x) < 0.01) this.velocity.x = 0;
+            if (Math.abs(this.velocity.z) < 0.01) this.velocity.z = 0;
         }
 
         if (this.isMobile || (this.gamepadIndex >= 0 && (!this.controls || !this.controls.isLocked))) {
-            this.camera.getWorldDirection(_forward);
-            _forward.y = 0;
-            _forward.normalize();
-
-            _right.crossVectors(_forward, _up);
+            this.euler.setFromQuaternion(this.camera.quaternion, 'YXZ');
+            const yaw = this.euler.y;
+            const sinYaw = Math.sin(yaw);
+            const cosYaw = Math.cos(yaw);
+            _forward.set(-sinYaw, 0, -cosYaw);
+            _right.set(cosYaw, 0, -sinYaw);
 
             this.camera.position.addScaledVector(_forward, -this.velocity.z * deltaTime);
             this.camera.position.addScaledVector(_right, -this.velocity.x * deltaTime);
@@ -386,7 +369,6 @@ export class Player {
             pos.y = this.playerHeight;
         }
 
-        // Prevent camera flipping or roll accumulation
         const maxPitch = Math.PI / 2 - 0.05;
         this.camera.rotation.x = Math.max(-maxPitch, Math.min(maxPitch, this.camera.rotation.x));
         this.camera.rotation.z = Math.max(-0.15, Math.min(0.15, this.camera.rotation.z));
@@ -409,5 +391,6 @@ export class Player {
         this.moveBackward = false;
         this.moveLeft = false;
         this.moveRight = false;
+        this.resetTouchState();
     }
 }

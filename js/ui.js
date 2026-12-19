@@ -1,5 +1,6 @@
 // ui.js - HUD and UI management
 import { getChapter } from './chapters.js';
+import { HAPTIC_PATTERNS, triggerVibration, cancelVibration } from './haptics.js';
 
 export class UIManager {
     constructor() {
@@ -10,6 +11,7 @@ export class UIManager {
         this.gameoverScreen = document.getElementById('gameover-screen');
         this.hud = document.getElementById('hud');
         this.vignette = document.getElementById('vignette');
+        this.gameContainer = document.getElementById('game-container');
         this.mobileControls = document.getElementById('mobile-controls');
 
         // HUD elements
@@ -39,27 +41,36 @@ export class UIManager {
         this.startButton = document.getElementById('start-button');
         this.restartButton = document.getElementById('restart-button');
         this.flashlightToggleBtn = document.getElementById('flashlight-toggle-btn');
+        this.quickTurnBtn = document.getElementById('quick-turn-btn');
         this.howToPlayBtn = document.getElementById('how-to-play-btn');
         this.howToPlayDialog = document.getElementById('how-to-play-dialog');
 
-        // Mobile detection
         this.isMobile = this.detectMobile();
 
-        // Flashlight toggle callback
         this.onFlashlightToggleCallback = null;
+        this.onQuickTurnCallback = null;
 
-        // Setup flashlight toggle button for mobile
         if (this.flashlightToggleBtn) {
             this.flashlightToggleBtn.addEventListener('click', () => {
-                this.hapticMedium();
                 if (this.onFlashlightToggleCallback) {
                     this.onFlashlightToggleCallback();
+                } else {
+                    this.hapticMedium();
                 }
             });
         }
 
-        // Haptic support detection
-        this.hasHaptics = 'vibrate' in navigator;
+        if (this.quickTurnBtn) {
+            this.quickTurnBtn.addEventListener('click', () => {
+                if (this.onQuickTurnCallback) {
+                    this.onQuickTurnCallback();
+                }
+            });
+        }
+
+        this.hasHaptics = typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
+        this.carHitTimer = null;
+        this.pickupPulseTimer = null;
 
         // First time player check for onboarding
         this.isFirstPlay = !localStorage.getItem('newtRescuePlayed');
@@ -217,6 +228,8 @@ export class UIManager {
     detectMobile() {
         return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) ||
             (window.matchMedia && window.matchMedia('(max-width: 768px)').matches) ||
+            (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+            (navigator.maxTouchPoints > 0 && window.matchMedia && window.matchMedia('(hover: none)').matches) ||
             ('ontouchstart' in window);
     }
 
@@ -269,12 +282,14 @@ export class UIManager {
         const clickScreen = document.createElement('div');
         clickScreen.id = 'click-to-start-screen';
         clickScreen.className = 'overlay hidden';
+        const title = this.isMobile ? 'Tap to Start' : 'Click to Start';
+        const prompt = this.isMobile ? 'Tap anywhere to begin the rescue mission' : 'Click anywhere to begin the rescue mission';
         clickScreen.innerHTML = `
             <div class="overlay-content click-to-start-content">
                 <div class="click-prompt">
                     <i class="fas fa-hand-pointer"></i>
-                    <h2>Click to Start</h2>
-                    <p>Click anywhere to begin the rescue mission</p>
+                    <h2>${title}</h2>
+                    <p>${prompt}</p>
                 </div>
             </div>
         `;
@@ -556,10 +571,44 @@ export class UIManager {
     triggerNearMissEffect() {
         this.vignette.classList.add('active');
 
-        // Remove class after animation
         setTimeout(() => {
             this.vignette.classList.remove('active');
         }, 300);
+    }
+
+    triggerCarHitEffect() {
+        if (this.carHitTimer) {
+            clearTimeout(this.carHitTimer);
+        }
+        if (this.vignette) {
+            this.vignette.classList.remove('car-hit');
+            void this.vignette.offsetWidth;
+            this.vignette.classList.add('car-hit');
+        }
+        if (this.gameContainer) {
+            this.gameContainer.classList.remove('impact-shake');
+            void this.gameContainer.offsetWidth;
+            this.gameContainer.classList.add('impact-shake');
+        }
+        this.carHitTimer = setTimeout(() => {
+            if (this.vignette) this.vignette.classList.remove('car-hit');
+            if (this.gameContainer) this.gameContainer.classList.remove('impact-shake');
+            this.carHitTimer = null;
+        }, 420);
+    }
+
+    triggerNewtPickupEffect() {
+        if (!this.gameContainer) return;
+        if (this.pickupPulseTimer) {
+            clearTimeout(this.pickupPulseTimer);
+        }
+        this.gameContainer.classList.remove('pickup-pulse');
+        void this.gameContainer.offsetWidth;
+        this.gameContainer.classList.add('pickup-pulse');
+        this.pickupPulseTimer = setTimeout(() => {
+            if (this.gameContainer) this.gameContainer.classList.remove('pickup-pulse');
+            this.pickupPulseTimer = null;
+        }, 220);
     }
 
     showBatteryBoost() {
@@ -736,41 +785,44 @@ export class UIManager {
         return this.isMobile;
     }
 
-    // Haptic feedback methods
     hapticLight() {
-        if (this.hasHaptics && this.isMobile) {
-            navigator.vibrate(10);
-        }
+        return triggerVibration(HAPTIC_PATTERNS.tap);
     }
 
     hapticMedium() {
-        if (this.hasHaptics && this.isMobile) {
-            navigator.vibrate(25);
-        }
+        return triggerVibration(HAPTIC_PATTERNS.toggle);
     }
 
     hapticHeavy() {
-        if (this.hasHaptics && this.isMobile) {
-            navigator.vibrate(50);
-        }
+        return triggerVibration(50);
     }
 
-    hapticSuccess() {
-        if (this.hasHaptics && this.isMobile) {
-            navigator.vibrate([20, 50, 30]); // Short-pause-longer pattern
-        }
+    hapticQuickTurn() {
+        return triggerVibration(HAPTIC_PATTERNS.quickTurn);
+    }
+
+    hapticNewtPickup(isBonus = false) {
+        return triggerVibration(isBonus ? HAPTIC_PATTERNS.bonusNewtPickup : HAPTIC_PATTERNS.newtPickup);
+    }
+
+    hapticSuccess(isBonus = false) {
+        return this.hapticNewtPickup(isBonus);
     }
 
     hapticWarning() {
-        if (this.hasHaptics && this.isMobile) {
-            navigator.vibrate([50, 30, 50]); // Two quick pulses
-        }
+        return triggerVibration(HAPTIC_PATTERNS.nearMiss);
+    }
+
+    hapticCarHit() {
+        return triggerVibration(HAPTIC_PATTERNS.carHit);
     }
 
     hapticError() {
-        if (this.hasHaptics && this.isMobile) {
-            navigator.vibrate([100, 50, 100, 50, 100]); // Three strong pulses
-        }
+        return triggerVibration(HAPTIC_PATTERNS.gameOver);
+    }
+
+    stopHaptics() {
+        return cancelVibration();
     }
 
     // Mobile onboarding
@@ -787,21 +839,21 @@ export class UIManager {
                         <div class="tip-icon"><i class="fas fa-hand-pointer"></i></div>
                         <div class="tip-text">
                             <strong>Move</strong>
-                            <span>Drag the joystick</span>
+                            <span>Drag anywhere on the left</span>
                         </div>
                     </div>
                     <div class="tip">
                         <div class="tip-icon"><i class="fas fa-hand-sparkles"></i></div>
                         <div class="tip-text">
-                            <strong>Look Around</strong>
-                            <span>Swipe right side of screen</span>
+                            <strong>Look &amp; Turn</strong>
+                            <span>Swipe right to look · Tap 180° to check behind</span>
                         </div>
                     </div>
                     <div class="tip">
                         <div class="tip-icon"><i class="fas fa-frog"></i></div>
                         <div class="tip-text">
                             <strong>Rescue Newts</strong>
-                            <span>Walk over newts</span>
+                            <span>Walk over newts (+8% battery)</span>
                         </div>
                     </div>
                 </div>
@@ -839,9 +891,12 @@ export class UIManager {
         this.restartButton.addEventListener('click', callback);
     }
 
-    // Flashlight toggle callback setter
     onFlashlightToggle(callback) {
         this.onFlashlightToggleCallback = callback;
+    }
+
+    onQuickTurn(callback) {
+        this.onQuickTurnCallback = callback;
     }
 
     // Update flashlight button appearance
