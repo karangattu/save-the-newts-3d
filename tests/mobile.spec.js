@@ -247,3 +247,92 @@ for (const orientation of [
         });
     });
 }
+
+test.describe('Portrait sticks', () => {
+    test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+    test.beforeEach(async ({ page }) => {
+        await page.evaluate(async () => {
+            const THREE = await import('three');
+            const { Player } = await import('/js/player.js');
+            const { UIManager } = await import('/js/ui.js');
+            window.ui = new UIManager();
+            ui.hideStartScreen();
+            ui.showGameScreen();
+            window.player = new Player(new THREE.PerspectiveCamera(), new THREE.Scene(),
+                { minX: -50, maxX: 50, minZ: -50, maxZ: 50 }, true);
+        });
+    });
+
+    test('sticks and actions leave the center clear on phones and tablets', async ({ page }) => {
+        for (const [width, height] of [[320, 568], [390, 844], [430, 932], [768, 1024]]) {
+            await page.setViewportSize({ width, height });
+            const boxes = [];
+            for (const id of ['joystick-container', 'look-container', 'flashlight-toggle-btn', 'quick-turn-btn', 'pause-btn']) {
+                const box = await page.locator('#' + id).boundingBox();
+                expect(box.width).toBeGreaterThanOrEqual(44);
+                expect(box.height).toBeGreaterThanOrEqual(44);
+                expect(box.x).toBeGreaterThanOrEqual(0);
+                expect(box.x + box.width).toBeLessThanOrEqual(width);
+                expect(box.y + box.height).toBeLessThanOrEqual(height);
+                expect(box.y > height * 0.6 || box.y + box.height < height * 0.2).toBe(true);
+                for (const other of boxes) {
+                    expect(box.x >= other.x + other.width || box.x + box.width <= other.x ||
+                        box.y >= other.y + other.height || box.y + box.height <= other.y).toBe(true);
+                }
+                boxes.push(box);
+            }
+            await expect(page.locator('#fullscreen-btn')).toBeHidden();
+        }
+        await page.evaluate(() => {
+            ui.updateLevel(4);
+            ui.updateScore(18, 2);
+        });
+        await expect(page.locator('#level-progress')).toHaveText('2 / 11');
+        await expect(page.locator('#score')).toHaveText('18');
+    });
+
+    test('holding both sticks walks and pans until each thumb lifts', async ({ page }) => {
+        const session = await page.context().newCDPSession(page);
+        const send = (type, touchPoints) => session.send('Input.dispatchTouchEvent', { type, touchPoints });
+        const center = async (selector, id) => {
+            const box = await page.locator(selector).boundingBox();
+            return { id, x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        };
+        const move = await center('#joystick-knob', 1);
+        const look = await center('#look-knob', 2);
+        await send('touchStart', [move, look]);
+        const tick = () => page.evaluate(() => {
+            player.update(0.05);
+            const { position, rotation } = player.camera;
+            return { z: position.z, yaw: rotation.y, pitch: rotation.x };
+        });
+        expect(await tick()).toEqual({ z: 0, yaw: 0, pitch: 0 });
+        move.y -= 50;
+        look.x += 48;
+        look.y -= 28;
+        await send('touchMove', [move, look]);
+        const first = await tick();
+        const second = await tick();
+        expect(second.z).toBeLessThan(first.z);
+        expect(second.yaw).toBeLessThan(first.yaw);
+        expect(second.pitch).toBeGreaterThan(first.pitch);
+        await send('touchEnd', [look]);
+        const released = await tick();
+        expect(released.z).toBeLessThan(second.z);
+        expect(released.yaw).toBeCloseTo(second.yaw);
+        expect(released.pitch).toBeCloseTo(second.pitch);
+        await page.evaluate(() => {
+            window.toggles = 0;
+            ui.onFlashlightToggle(() => window.toggles++);
+        });
+        const light = await center('#flashlight-toggle-btn', 3);
+        await send('touchStart', [move, light]);
+        await send('touchEnd', [light]);
+        expect(await page.evaluate(() => window.toggles)).toBe(1);
+        expect(await page.evaluate(() => player.joystickInput.y)).toBeCloseTo(1);
+        await send('touchCancel', []);
+        expect(await page.evaluate(() => player.joystickInput)).toEqual({ x: 0, y: 0 });
+        await expect(page.locator('.thumbstick.engaged')).toHaveCount(0);
+    });
+});

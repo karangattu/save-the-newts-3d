@@ -50,23 +50,18 @@ export class UIManager {
         this.onFlashlightToggleCallback = null;
         this.onQuickTurnCallback = null;
 
-        if (this.flashlightToggleBtn) {
-            this.flashlightToggleBtn.addEventListener('click', () => {
-                if (this.onFlashlightToggleCallback) {
-                    this.onFlashlightToggleCallback();
-                } else {
-                    this.hapticMedium();
-                }
-            });
-        }
-
-        if (this.quickTurnBtn) {
-            this.quickTurnBtn.addEventListener('click', () => {
-                if (this.onQuickTurnCallback) {
-                    this.onQuickTurnCallback();
-                }
-            });
-        }
+        // A second thumb may not generate a click while the first is walking.
+        // Handle touch immediately and suppress its synthetic mouse click.
+        const bindAction = (button, action) => {
+            button.addEventListener('touchstart', event => {
+                event.preventDefault();
+                action();
+            }, { passive: false });
+            button.addEventListener('click', action);
+        };
+        bindAction(this.flashlightToggleBtn, () => this.onFlashlightToggleCallback?.());
+        bindAction(document.getElementById('pause-btn'), () => this.onPause?.());
+        bindAction(this.quickTurnBtn, () => this.onQuickTurnCallback?.());
 
         this.hasHaptics = typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
         this.carHitTimer = null;
@@ -254,10 +249,16 @@ export class UIManager {
     createLevelIndicator() {
         const levelIndicator = document.createElement('div');
         levelIndicator.id = 'level-indicator';
-        levelIndicator.innerHTML = '<i class="fas fa-layer-group"></i> <span id="level-number">1</span>';
+        levelIndicator.className = 'hidden';
+        levelIndicator.innerHTML = `
+            <i class="fas fa-layer-group" aria-hidden="true"></i>
+            <span id="level-number"></span>
+            <span class="portrait-only" id="level-progress"></span>`;
         document.body.appendChild(levelIndicator);
         this.levelIndicator = levelIndicator;
-        this.levelNumberElement = document.getElementById('level-number');
+        this.levelNumberElement = levelIndicator.querySelector('#level-number');
+        this.levelProgress = levelIndicator.querySelector('#level-progress');
+        this.updateLevel(1);
     }
 
     createLoadingScreen() {
@@ -396,13 +397,11 @@ export class UIManager {
     }
 
     updateLevel(level) {
-        if (this.levelNumberElement) {
-            if (level > 3) {
-                this.levelNumberElement.textContent = `Wave ${level - 3}`;
-            } else {
-                this.levelNumberElement.textContent = level;
-            }
-        }
+        const { goal, wave } = getChapter(level);
+        this.levelGoal = goal;
+        this.levelNumberElement.textContent = wave ? `Wave ${wave}` : level;
+        this.levelIndicator.classList.toggle('wave', !!wave);
+        this.levelProgress.textContent = `0 / ${goal}`;
     }
 
     showLevelStartMessage(level) {
@@ -457,9 +456,14 @@ export class UIManager {
     }
 
     showPauseScreen(denied) {
-        document.getElementById('pause-hint').textContent = denied
-            ? 'Allow mouse control in your browser, then try again.'
-            : 'Resume to control the camera with your mouse.';
+        const hint = document.getElementById('pause-hint');
+        if (this.isMobile) {
+            hint.textContent = 'Walk over newts to rescue them and recharge your light.';
+        } else {
+            hint.textContent = denied
+                ? 'Allow mouse control in your browser, then try again.'
+                : 'Resume to control the camera with your mouse.';
+        }
         this.pauseScreen.classList.remove('hidden');
         this.resumeButton.focus();
     }
@@ -490,12 +494,7 @@ export class UIManager {
 
     showGameOver(reason, score, time, highScore, level = 1) {
         this.gameoverScreen.classList.remove('hidden');
-        this.hud.classList.add('hidden');
-
-        // Hide mobile controls
-        if (this.mobileControls) {
-            this.mobileControls.classList.add('hidden');
-        }
+        this.hideGameScreen();
 
         // Store game data for leaderboard submission
         this.lastGameData = { score, time, reason };
@@ -554,8 +553,9 @@ export class UIManager {
         }
     }
 
-    updateScore(score) {
+    updateScore(score, levelScore = 0) {
         this.scoreElement.textContent = score;
+        this.levelProgress.textContent = `${levelScore} / ${this.levelGoal}`;
     }
 
     updateTime(seconds) {
@@ -836,17 +836,17 @@ export class UIManager {
                 <h2>Quick Guide</h2>
                 <div class="onboarding-tips">
                     <div class="tip">
-                        <div class="tip-icon"><i class="fas fa-hand-pointer"></i></div>
+                        <div class="tip-icon"><i class="fas fa-person-walking"></i></div>
                         <div class="tip-text">
                             <strong>Move</strong>
-                            <span>Drag anywhere on the left</span>
+                            <span>Drag the left stick to walk. Push farther to move faster.</span>
                         </div>
                     </div>
                     <div class="tip">
-                        <div class="tip-icon"><i class="fas fa-hand-sparkles"></i></div>
+                        <div class="tip-icon"><i class="fas fa-eye"></i></div>
                         <div class="tip-text">
                             <strong>Look &amp; Turn</strong>
-                            <span>Swipe right to look · Tap 180° to check behind</span>
+                            <span>Swipe on the right.<span class="portrait-only"> Hold the right stick to keep turning.</span> Tap 180° to check behind.</span>
                         </div>
                     </div>
                     <div class="tip">
@@ -902,6 +902,7 @@ export class UIManager {
     // Update flashlight button appearance
     updateFlashlightButton(isOn) {
         if (this.flashlightToggleBtn) {
+            this.flashlightToggleBtn.setAttribute('aria-pressed', String(isOn));
             if (isOn) {
                 this.flashlightToggleBtn.classList.remove('off');
                 this.flashlightToggleBtn.innerHTML = '<i class="fas fa-lightbulb"></i><span class="btn-label">Light</span>';

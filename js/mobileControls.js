@@ -69,11 +69,24 @@ export function computeTouchLookDelta(dx, dy, dtMs, viewportWidth, viewportHeigh
     };
 }
 
+// Use the rendered disk for hit testing, including the device's safe area.
+// Outside the disks, keep the floating stick and direct camera swipes.
+function hitStick(element, touch) {
+    if (!element) return null;
+    const rect = element.getBoundingClientRect();
+    const radius = rect.width / 2;
+    const originX = rect.left + radius;
+    const originY = rect.top + radius;
+    if (!radius || Math.hypot(touch.clientX - originX, touch.clientY - originY) > radius) return null;
+    return { originX, originY, maxRadius: radius * 0.72 };
+}
+
 export class MobileTouchController {
     constructor({
         surface,
         joystickContainer = null,
-        joystick = null,
+        lookContainer = null,
+        lookKnob = null,
         joystickKnob = null,
         onMove = () => {},
         onLook = () => {},
@@ -82,7 +95,8 @@ export class MobileTouchController {
     }) {
         this.surface = surface;
         this.joystickContainer = joystickContainer;
-        this.joystick = joystick;
+        this.lookContainer = lookContainer;
+        this.lookKnob = lookKnob;
         this.joystickKnob = joystickKnob;
         this.onMove = onMove;
         this.onLook = onLook;
@@ -145,40 +159,76 @@ export class MobileTouchController {
             const touch = changed[i];
             const zone = classifyTouchZone(touch.clientX, touch.clientY, width, height);
             if (zone === 'move' && !this.moveTouch) {
-                const maxRadius = getJoystickMaxRadius(width, height);
-                const anchor = this.clampAnchor(touch.clientX, touch.clientY, maxRadius, width, height);
-                this.moveTouch = {
-                    id: touch.identifier,
-                    originX: anchor.x,
-                    originY: anchor.y,
-                    maxRadius
-                };
-                if (this.joystickContainer) {
-                    this.joystickContainer.classList.add('active');
+                const stick = width < height && hitStick(this.joystickContainer, touch);
+                if (stick) {
+                    this.moveTouch = { id: touch.identifier, fixed: true, ...stick };
+                    this.joystickContainer.classList.add('engaged');
+                    this.updateMove(touch, width, height);
+                } else {
+                    const maxRadius = getJoystickMaxRadius(width, height);
+                    const anchor = this.clampAnchor(touch.clientX, touch.clientY, maxRadius, width, height);
+                    this.moveTouch = { id: touch.identifier, originX: anchor.x, originY: anchor.y, maxRadius };
+                    this.joystickContainer?.classList.add('active');
                     this.positionJoystick(anchor.x, anchor.y);
+                    this.setKnobTransform(0, 0);
+                    this.onMove(0, 0);
                 }
-                this.setKnobTransform(0, 0);
-                this.onMove(0, 0);
-            } else if (!this.lookTouch && zone === 'look') {
-                this.lookTouch = {
-                    id: touch.identifier,
-                    lastX: touch.clientX,
-                    lastY: touch.clientY,
-                    lastTime: now,
-                    emaYawVel: 0
-                };
+            } else if (!this.lookTouch && this.moveTouch?.id !== touch.identifier) {
+                const stick = hitStick(this.lookContainer, touch);
                 this.onLookStart();
-            } else if (!this.lookTouch && this.moveTouch && this.moveTouch.id !== touch.identifier) {
-                this.lookTouch = {
-                    id: touch.identifier,
-                    lastX: touch.clientX,
-                    lastY: touch.clientY,
-                    lastTime: now,
-                    emaYawVel: 0
-                };
-                this.onLookStart();
+                if (stick) {
+                    this.lookTouch = { id: touch.identifier, stick };
+                    this.lookContainer.classList.add('engaged');
+                    this.updateLookStick(touch);
+                } else {
+                    this.lookTouch = {
+                        id: touch.identifier,
+                        lastX: touch.clientX,
+                        lastY: touch.clientY,
+                        lastTime: now,
+                        emaYawVel: 0
+                    };
+                }
             }
         }
+    }
+
+    updateLookStick(touch) {
+        const { stick } = this.lookTouch;
+        const state = computeJoystickState(touch.clientX - stick.originX, touch.clientY - stick.originY,
+            stick.maxRadius, 0.16, 1.6);
+        stick.x = state.x;
+        stick.y = state.y;
+        if (this.lookKnob) this.lookKnob.style.transform = `translate3d(${state.knobX}px, ${state.knobY}px, 0)`;
+    }
+
+    // A held stick supplies angular velocity, even with no new touch events.
+    update(deltaTime) {
+        const stick = this.lookTouch?.stick;
+        if (!stick || (!stick.x && !stick.y)) return;
+        const pitchGain = Math.abs(stick.y) < Math.abs(stick.x) * 0.22 ? 0 : 1.45;
+        this.onLook(-stick.x * 2.7 * deltaTime, stick.y * pitchGain * deltaTime);
+    }
+
+    updateMove(touch, width, height) {
+        const stick = this.moveTouch;
+        let dx = touch.clientX - stick.originX;
+        let dy = touch.clientY - stick.originY;
+        const dist = Math.hypot(dx, dy);
+        if (!stick.fixed && dist > stick.maxRadius * 1.12) {
+            const scale = stick.maxRadius / dist;
+            const anchor = this.clampAnchor(
+                touch.clientX - dx * scale, touch.clientY - dy * scale, stick.maxRadius, width, height
+            );
+            stick.originX = anchor.x;
+            stick.originY = anchor.y;
+            this.positionJoystick(anchor.x, anchor.y);
+            dx = touch.clientX - anchor.x;
+            dy = touch.clientY - anchor.y;
+        }
+        const state = computeJoystickState(dx, dy, stick.maxRadius);
+        this.setKnobTransform(state.knobX, state.knobY);
+        this.onMove(state.x, state.y);
     }
 
     onTouchMove(event) {
@@ -191,29 +241,12 @@ export class MobileTouchController {
         for (let i = 0; i < changed.length; i++) {
             const touch = changed[i];
             if (this.moveTouch && touch.identifier === this.moveTouch.id) {
-                let dx = touch.clientX - this.moveTouch.originX;
-                let dy = touch.clientY - this.moveTouch.originY;
-                const dist = Math.hypot(dx, dy);
-                const maxR = this.moveTouch.maxRadius;
-                if (dist > maxR * 1.12) {
-                    const scale = maxR / dist;
-                    const anchor = this.clampAnchor(
-                        touch.clientX - dx * scale,
-                        touch.clientY - dy * scale,
-                        maxR,
-                        width,
-                        height
-                    );
-                    this.moveTouch.originX = anchor.x;
-                    this.moveTouch.originY = anchor.y;
-                    this.positionJoystick(anchor.x, anchor.y);
-                    dx = touch.clientX - anchor.x;
-                    dy = touch.clientY - anchor.y;
-                }
-                const state = computeJoystickState(dx, dy, maxR);
-                this.setKnobTransform(state.knobX, state.knobY);
-                this.onMove(state.x, state.y);
+                this.updateMove(touch, width, height);
             } else if (this.lookTouch && touch.identifier === this.lookTouch.id) {
+                if (this.lookTouch.stick) {
+                    this.updateLookStick(touch);
+                    continue;
+                }
                 const dx = touch.clientX - this.lookTouch.lastX;
                 const dy = touch.clientY - this.lookTouch.lastY;
                 const dtMs = now - this.lookTouch.lastTime;
@@ -237,6 +270,10 @@ export class MobileTouchController {
             if (this.moveTouch && touch.identifier === this.moveTouch.id) {
                 this.releaseMove();
             } else if (this.lookTouch && touch.identifier === this.lookTouch.id) {
+                if (this.lookTouch.stick) {
+                    this.releaseLook();
+                    continue;
+                }
                 const dt = now - this.lookTouch.lastTime;
                 const vel = this.lookTouch.emaYawVel;
                 this.lookTouch = null;
@@ -257,7 +294,7 @@ export class MobileTouchController {
     releaseMove() {
         this.moveTouch = null;
         if (this.joystickContainer) {
-            this.joystickContainer.classList.remove('active');
+            this.joystickContainer.classList.remove('active', 'engaged');
             this.joystickContainer.style.left = '';
             this.joystickContainer.style.top = '';
         }
@@ -265,10 +302,16 @@ export class MobileTouchController {
         this.onMove(0, 0);
     }
 
+    releaseLook() {
+        this.lookTouch = null;
+        this.lookContainer?.classList.remove('engaged');
+        if (this.lookKnob) this.lookKnob.style.transform = '';
+        this.onLookEnd(0);
+    }
+
     reset() {
         this.releaseMove();
-        this.lookTouch = null;
-        this.onLookEnd(0);
+        this.releaseLook();
     }
 
     destroy() {

@@ -47,15 +47,15 @@
                 <ul class="controls-strip" aria-label="Quick controls">
                     <li>
                         <span class="strip-label"><i class="fas fa-arrows-alt" aria-hidden="true"></i> Move</span>
-                        <span class="strip-value"><kbd class="keycap">WASD</kbd> / Left Drag</span>
+                        <span class="strip-value"><span class="landscape-only"><kbd class="keycap">WASD</kbd> / </span>Left stick</span>
                     </li>
                     <li>
                         <span class="strip-label"><i class="fas fa-eye" aria-hidden="true"></i> Look</span>
-                        <span class="strip-value">Mouse / Right Swipe</span>
+                        <span class="strip-value"><span class="landscape-only">Mouse / Swipe</span><span class="portrait-only">Right stick or swipe</span></span>
                     </li>
                     <li>
                         <span class="strip-label"><i class="fas fa-lightbulb" aria-hidden="true"></i> Light</span>
-                        <span class="strip-value"><kbd class="keycap">F</kbd> / Button</span>
+                        <span class="strip-value"><span class="landscape-only"><kbd class="keycap">F</kbd> / </span>Button</span>
                     </li>
                     <li>
                         <span class="strip-label"><i class="fas fa-frog" aria-hidden="true"></i> Rescue</span>
@@ -150,7 +150,7 @@
                 <h2><i class="fas fa-gamepad" aria-hidden="true"></i> Controls</h2>
                 <ul>
                     <li><strong>Desktop:</strong> <kbd class="keycap">W</kbd><kbd class="keycap">A</kbd><kbd class="keycap">S</kbd><kbd class="keycap">D</kbd> move, <strong>Mouse</strong> look, <kbd class="keycap">F</kbd> toggle flashlight (Gamepad supported).</li>
-                    <li><strong>Mobile:</strong> Drag left side to move with the floating thumbstick, swipe right to look, tap <strong>180°</strong> to turn around, and tap <strong>Light</strong> to toggle the beam. Works in portrait and landscape.</li>
+                    <li><strong>Mobile:</strong> Drag the left stick to walk. Swipe on the right to look around.<span class="portrait-only"> Hold the right stick to keep turning. Release to stop.</span> Tap <strong>180°</strong> to check behind you or <strong>Light</strong> to switch the beam on or off.</li>
                 </ul>
             </section>
             <section class="guide-block">
@@ -193,18 +193,27 @@
     <!-- Mobile Controls -->
     <div id="mobile-controls" class="hidden">
         <div id="touch-surface" aria-hidden="true"></div>
-        <div id="joystick-container" aria-hidden="true">
-            <div id="joystick">
-                <div id="joystick-ring"></div>
-                <div id="joystick-knob"></div>
+        <button type="button" id="pause-btn" aria-label="Pause game"><i class="fas fa-pause" aria-hidden="true"></i></button>
+        <div id="joystick-container" class="thumbstick" aria-hidden="true">
+            <div id="joystick" class="stick-base">
+                <div id="joystick-ring" class="stick-ring"></div>
+                <div id="joystick-knob" class="stick-knob"><i class="fas fa-person-walking"></i></div>
             </div>
+            <span>Move</span>
+        </div>
+        <div id="look-container" class="thumbstick" aria-hidden="true">
+            <div class="stick-base">
+                <div class="stick-ring"></div>
+                <div id="look-knob" class="stick-knob"><i class="fas fa-eye"></i></div>
+            </div>
+            <span>Look</span>
         </div>
         <div id="mobile-buttons">
             <button type="button" id="quick-turn-btn" class="mobile-btn" aria-label="Turn around 180 degrees">
                 <i class="fas fa-sync-alt" aria-hidden="true"></i>
                 <span class="btn-label">180°</span>
             </button>
-            <button type="button" id="flashlight-toggle-btn" class="mobile-btn" aria-label="Toggle flashlight">
+            <button type="button" id="flashlight-toggle-btn" class="mobile-btn" aria-label="Toggle flashlight" aria-pressed="true">
                 <i class="fas fa-lightbulb" aria-hidden="true"></i>
                 <span class="btn-label">Light</span>
             </button>

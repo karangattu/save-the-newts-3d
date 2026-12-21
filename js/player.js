@@ -126,13 +126,13 @@ export class Player {
         const surface = document.getElementById('touch-surface');
         if (!surface) return;
         const joystickContainer = document.getElementById('joystick-container');
-        const joystick = document.getElementById('joystick');
         const joystickKnob = document.getElementById('joystick-knob');
 
         this.mobileController = new MobileTouchController({
             surface,
             joystickContainer,
-            joystick,
+            lookContainer: document.getElementById('look-container'),
+            lookKnob: document.getElementById('look-knob'),
             joystickKnob,
             onMove: (x, y) => {
                 this.joystickInput.x = x;
@@ -294,6 +294,7 @@ export class Player {
 
         if (!this.isMobile && !this.controls.isLocked && this.gamepadIndex < 0) return false;
 
+        if (!this.quickTurnRemaining) this.mobileController?.update(deltaTime);
         if (this.quickTurnRemaining > 0) {
             this.quickTurnElapsed += deltaTime;
             const t = Math.min(1, this.quickTurnElapsed / this.quickTurnDuration);
@@ -379,7 +380,9 @@ export class Player {
 
     reset() {
         this.camera.position.set(0, this.playerHeight, 0);
-        this.camera.rotation.set(-0.18, 0, 0);
+        // Keep nearby crossings above the thumb controls on narrow screens.
+        const portrait = this.isMobile && window.innerHeight > window.innerWidth;
+        this.camera.rotation.set(portrait ? -0.29 : -0.18, 0, 0);
         this.camera.rotation.order = 'YXZ';
         this.camera.up.set(0, 1, 0);
         this.stopMoving();

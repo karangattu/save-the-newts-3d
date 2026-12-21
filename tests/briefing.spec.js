@@ -66,4 +66,20 @@ test('posters, fades and the touch guide suspend play without refilling endless 
     expect(portrait.battery).toBeLessThan(resumed[1]);
     expect(portrait.elapsedTime).toBeGreaterThan(resumed[2]);
     expect(portrait.fov).toBeGreaterThan(75);
+
+    const pause = await page.locator('#pause-btn').boundingBox();
+    const stick = await page.locator('#joystick-knob').boundingBox();
+    const session = await page.context().newCDPSession(page);
+    const move = { id: 1, x: stick.x + stick.width / 2, y: stick.y - 10 };
+    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [move] });
+    expect(await page.evaluate(() => window.__game.player.joystickInput.y)).toBeGreaterThan(0);
+    await session.send('Input.dispatchTouchEvent', {
+        type: 'touchStart', touchPoints: [move, { id: 2, x: pause.x + 22, y: pause.y + 22 }]
+    });
+    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(page.locator('#fullscreen-btn')).toBeVisible();
+    expect((await sample()).slice(0, 3)).toEqual(['paused', portrait.battery, portrait.elapsedTime]);
+    await page.locator('#resume-button').dispatchEvent('click');
+    expect((await sample())[0]).toBe('playing');
+    expect(await page.evaluate(() => window.__game.player.joystickInput)).toEqual({ x: 0, y: 0 });
 });

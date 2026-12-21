@@ -188,6 +188,10 @@ class Game {
     }
 
     onWindowResize() {
+        // Split-screen resizing may change the layout without orientationchange.
+        if (this.isMobile && (this.camera.aspect < 1) !== (window.innerWidth < window.innerHeight)) {
+            this.player.resetTouchState();
+        }
         this.updateCameraProjection();
         this.renderer.setSize(window.innerWidth, window.innerHeight);
         this.updatePixelRatio();
@@ -288,19 +292,17 @@ class Game {
         this.ui.onCloseLeaderboard(() => this.ui.hideLeaderboard());
         this.ui.onSubmitScore(() => this.submitScore());
 
-        // Pointer lock change (desktop only)
-        if (!this.isMobile) {
+        if (this.isMobile) {
+            this.ui.onPause = () => this.pauseGame();
+            this.ui.resumeButton.addEventListener('click', () => this.resumeGame());
+        } else {
             this.ui.resumeButton.addEventListener('click', () => this.requestMouseControl());
             document.addEventListener('pointerlockerror', () => this.pauseForMouse(true));
             document.addEventListener('pointerlockchange', () => {
                 if (!this.player.isLocked()) {
                     this.pauseForMouse();
-                } else if (this.state === 'paused') {
-                    this.ui.hidePauseScreen();
-                    this.player.stopMoving();
-                    this.lastTime = performance.now() / 1000;
-                    this.audioManager.startAmbient(this.currentLevel);
-                    this.state = 'playing';
+                } else {
+                    this.resumeGame();
                 }
             });
             window.addEventListener('gamepaddisconnected', () => this.pauseForMouse());
@@ -331,13 +333,27 @@ class Game {
     pauseForMouse(denied = false) {
         if (this.player.isLocked() || this.player.gamepadIndex >= 0) return;
         if (this.state === 'briefing' && denied) this.captureDenied = true;
+        this.pauseGame(denied);
+    }
+
+    pauseGame(denied = false) {
         if (this.state === 'playing') {
             this.state = 'paused';
             this.player.stopMoving();
             this.audioManager.stopAmbient();
+            this.audioManager.stopLowBatteryWarning();
             this.stopCarEngineSounds();
         }
         if (this.state === 'paused') this.ui.showPauseScreen(denied);
+    }
+
+    resumeGame() {
+        if (this.state !== 'paused') return;
+        this.ui.hidePauseScreen();
+        this.player.stopMoving();
+        this.lastTime = performance.now() / 1000;
+        this.audioManager.startAmbient(this.currentLevel);
+        this.state = 'playing';
     }
 
     showIntroVideo() {
@@ -711,7 +727,7 @@ class Game {
             // Update score
             this.levelScore += rescuedNewts.length;
             const displayScore = this.totalScore + this.levelScore;
-            this.ui.updateScore(displayScore);
+            this.ui.updateScore(displayScore, this.levelScore);
             this.ui.updateBattery(this.flashlight.getBattery());
 
             // Check for level progression
