@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { bankHeight } from './limekiln.js';
+import { bankHeight, NEWT_CROSSINGS } from './limekiln.js';
 
 function add(level, object) {
     level.scene.add(object);
@@ -264,9 +264,13 @@ function woodland(level, random) {
     }
     for (let i = 0; i < scrub; i++) {
         const d = random() * road.lengthMeters;
-        const l = i % 3 === 0 ? -6 - random() * 9 : 5.8 + random() ** 2 * 17;
+        let l = i % 3 === 0 ? -6 - random() * 9 : 5.8 + random() ** 2 * 17;
         const h = 0.6 + 2.1 * random() ** 2;
         if (l > 0 && d > 131 && d < 150 && l < 9) continue;
+        // Set back overhanging shrubs without changing the seeded woodland beyond them.
+        for (const [distance, side] of NEWT_CROSSINGS) {
+            if (Math.abs(d - distance) < 4 && l * side > 0 && l * side < 8) l += side * 3;
+        }
         cluster(road.offset(d, l, bankHeight(d, l) + h * 0.26), h * 1.8, h * 1.35);
     }
 

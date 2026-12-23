@@ -1,36 +1,42 @@
 import * as THREE from 'three';
 import { bankHeight } from './limekiln.js';
+import { buildSigns } from './roadSigns.js';
 
-function signMaterial(level, width, height, draw) {
+function timberMaterial(level) {
+    // One strip of sawn cedar shared by posts, poles and fence rails.
     const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
+    canvas.width = 128;
+    canvas.height = 512;
     const ctx = canvas.getContext('2d');
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#ffb721';
-    ctx.fillRect(0, 0, width, height);
-    ctx.fillStyle = ctx.strokeStyle = '#131614';
-    ctx.lineWidth = 12;
-    ctx.strokeRect(14, 14, width - 28, height - 28);
-    draw(ctx);
-    const map = new THREE.CanvasTexture(canvas);
-    map.colorSpace = THREE.SRGBColorSpace;
-    map.anisotropy = level.getMaxAnisotropy();
-    level._levelTextures.push(map);
-    return new THREE.MeshStandardMaterial({
-        map, emissiveMap: map, emissive: 0xffffff, emissiveIntensity: 0.04, roughness: 0.65
-    });
+    const grain = ctx.createImageData(canvas.width, canvas.height);
+    for (let y = 0; y < canvas.height; y++) {
+        for (let x = 0; x < canvas.width; x++) {
+            const knot = Math.hypot(x - 44, (y - 176) * 0.4);
+            const u = x + 3 * Math.sin(y * 0.012 + x * 0.04) + 11 * Math.exp(-knot / 12);
+            const fibre = Math.sin(u * 1.6 + Math.sin(u * 0.38)) + Math.sin(u * 4.2 + y * 0.06);
+            const n = Math.imul(x + 31, 374761393) ^ Math.imul(y + 7, 668265263);
+            const noise = ((Math.imul(n ^ n >>> 13, 1274126177) >>> 24) / 255 - 0.5);
+            const tone = 95 + 15 * Math.sin(u * 0.41) + 13 * fibre + noise * 34 - 54 * Math.exp(-knot / 6);
+            const i = (y * canvas.width + x) * 4;
+            grain.data[i] = tone;
+            grain.data[i + 1] = tone * 0.69;
+            grain.data[i + 2] = tone * 0.45;
+            grain.data[i + 3] = 255;
+        }
+    }
+    ctx.putImageData(grain, 0, 0);
+    const map = level.configureTexture(new THREE.CanvasTexture(canvas));
+    return new THREE.MeshStandardMaterial({ map, roughness: 0.92, envMap: level.scene.environment });
 }
 
 export function buildRoadside(level) {
     const road = level.roadCurve;
-    const start = level.levelObjects.length;
     const group = new THREE.Group();
     const steel = new THREE.MeshStandardMaterial({ color: 0xabb1af, roughness: 0.36, metalness: 0.68, envMap: level.scene.environment });
-    const wood = new THREE.MeshStandardMaterial({ color: 0x80543a, roughness: 0.9, envMap: level.scene.environment });
-    const cable = new THREE.MeshBasicMaterial({ color: 0x101419 });
+    const wood = timberMaterial(level);
+    const charcoal = new THREE.MeshStandardMaterial({ color: 0x20232a, roughness: 0.68 });
     const ivory = new THREE.MeshStandardMaterial({ color: 0xe1d9c8, roughness: 0.8, envMap: level.scene.environment });
-    const amber = new THREE.MeshStandardMaterial({ color: 0xffbf44, emissive: 0xff8a17, emissiveIntensity: 0.2 });
+    const amber = new THREE.MeshLambertMaterial({ color: 0xc76007, emissive: 0xff850e, emissiveIntensity: 0.27 });
     const unit = new THREE.BoxGeometry();
     const up = new THREE.Vector3(0, 1, 0);
 
@@ -50,47 +56,7 @@ export function buildRoadside(level) {
         beam(road.offset(d, l, y - 0.05), road.offset(d, l, y + h), width, width, material);
     }
 
-    const turn = signMaterial(level, 512, 512, ctx => {
-        ctx.translate(256, 256);
-        ctx.rotate(Math.PI / 4);
-        ctx.fill(new Path2D('M42 176 V-22 H-53 V46 L-185 -63 -53 -172 V-103 H121 V176 Z'));
-    });
-    const advisory = signMaterial(level, 512, 440, ctx => {
-        ctx.font = 'bold 278px Arial';
-        ctx.fillText('15', 256, 258);
-        ctx.font = 'bold 115px Arial';
-        ctx.fillText('M P H', 256, 387);
-    });
-    const trail = signMaterial(level, 768, 260, ctx => {
-        ctx.fillStyle = '#533821';
-        ctx.fillRect(0, 0, 768, 260);
-        ctx.fillStyle = ctx.strokeStyle = '#fff1ca';
-        ctx.lineWidth = 6;
-        ctx.strokeRect(12, 12, 744, 236);
-        ctx.font = 'bold 87px Arial';
-        ctx.fillText('Limekiln Trail', 335, 120);
-        ctx.font = 'bold 51px Arial';
-        ctx.fillText('ALMA BRIDGE RD', 337, 198);
-        ctx.fill(new Path2D('M630 118 H689 V89 L730 130 689 171 V142 H630 Z'));
-    });
-    function panel(d, l, height, w, h, mat, rotation = 0) {
-        const { tangent } = road.frame(d);
-        const center = road.offset(d, l, height + bankHeight(d, l));
-        const yaw = Math.atan2(-tangent.x, -tangent.z) - 0.18;
-        const back = part(unit, steel, center);
-        back.scale.set(w, h, 0.025);
-        back.rotation.set(0, yaw, rotation, 'YXZ');
-        back.translateZ(0.11);
-        const front = part(new THREE.PlaneGeometry(w, h), mat, center);
-        front.rotation.copy(back.rotation);
-        front.translateZ(0.125);
-    }
-    const turnAt = road.trailhead + 12;
-    post(turnAt, 4.65, 2.22, 0.07, steel);
-    panel(turnAt, 4.65, 2.1, 0.87, 0.87, turn, Math.PI / 4);
-    panel(turnAt, 4.65, 1.16, 0.64, 0.55, advisory);
-    post(140, 5.35, 1.8, 0.16, wood);
-    panel(140, 5.35, 1.56, 1.65, 0.56, trail);
+    buildSigns(level, group, steel, wood);
 
     // Two-rail timber fence up the trail approach.
     for (let i = 0; i < 10; i++) {
@@ -103,18 +69,51 @@ export function buildRoadside(level) {
         }
     }
 
-    // Folded W-beam rails on the two sides of the Limekiln Creek crossing.
-    for (const [from, to, side] of [[161, 220, -1], [174, 206, 1], [79, 104, -1]]) {
-        const profile = [[0.79, 0], [0.73, 0.09], [0.64, 0.03], [0.55, 0.09], [0.49, 0]];
+    // Local X points across the road, Z back towards the approach.
+    function aligned(geometry, material, d, lateral, height) {
+        const mesh = part(geometry, material, road.offset(d, lateral, height));
+        const { tangent } = road.frame(d);
+        mesh.rotation.y = Math.atan2(-tangent.x, -tangent.z);
+        return mesh;
+    }
+
+    // A dark surround and a two-sided amber lens on each guide post.
+    const lens = new THREE.CylinderGeometry(0.047, 0.047, 0.073, level.highDetail ? 12 : 6).rotateX(Math.PI / 2);
+    function reflector(d, l, y) {
+        aligned(unit, charcoal, d, l, y).scale.set(0.138, 0.18, 0.062);
+        aligned(lens, amber, d, l, y);
+    }
+
+    // Keep the folds sharp so the W-beam catches alternating bands of light.
+    const rails = [[161, 220, -1], [174, 206, 1], [79, 104, -1]];
+    const profile = [
+        [0.80, -0.025], [0.79, 0.025], [0.75, 0.09], [0.71, 0.09],
+        [0.65, 0.025], [0.63, 0.025], [0.57, 0.09], [0.53, 0.09],
+        [0.49, 0.025], [0.48, -0.025]
+    ];
+    const fastener = new THREE.CylinderGeometry(0.021, 0.026, 0.022, 6).rotateZ(Math.PI / 2);
+    for (const [from, to, side] of rails) {
+        const l = side * 4.48;
         const vertices = [], indices = [];
         for (let d = from; d <= to; d++) {
-            const l = side * 4.48;
-            if ((d - from) % 3 === 0) post(d, l + 0.1 * side, 0.77, 0.16, wood);
-            for (let j = 0; j < profile.length; j++) {
-                const [y, inset] = profile[j];
+            if ((d - from) % 3 === 0 || d === to) {
+                aligned(unit, wood, d, l + 0.08 * side, 0.36).scale.set(0.16, 0.82, 0.18);
+                if (level.highDetail) aligned(fastener, steel, d, l - 0.034 * side, 0.64);
+            }
+            if ((d - from) % 9 === 0 || d === to) {
+                aligned(unit, steel, d, l + 0.05 * side, 0.85).scale.set(0.1, 0.20, 0.04);
+                reflector(d, l + 0.05 * side, 0.96);
+            }
+            if (d === from || d === to) {
+                aligned(unit, steel, d, l - side * 0.027, 0.64).scale.set(0.154, 0.35, 0.08);
+            }
+            const { point, normal } = road.frame(d);
+            for (const [j, [y, inset]] of profile.entries()) {
+                const offset = l - side * inset;
                 const n = vertices.length / 3;
-                vertices.push(...road.offset(d, l - side * inset, y).toArray());
-                if (j && d > from) indices.push(n - 6, n - 5, n, n - 6, n, n - 1);
+                vertices.push(point.x + offset * normal.x, y, point.z + offset * normal.z);
+                const prev = n - profile.length;
+                if (j && d > from) indices.push(prev - 1, prev, n, prev - 1, n, n - 1);
             }
         }
         const geo = new THREE.BufferGeometry();
@@ -123,46 +122,49 @@ export function buildRoadside(level) {
         geo.computeVertexNormals();
         const mat = steel.clone();
         mat.side = THREE.DoubleSide;
-        const rail = new THREE.Mesh(geo, mat);
-        rail.castShadow = level.highDetail;
-        level.scene.add(rail);
-        level.levelObjects.push(rail);
+        mat.flatShading = true;
+        group.add(new THREE.Mesh(geo, mat));
     }
 
     for (let d = 25; d < road.lengthMeters; d += 13) {
-        post(d, -4.95, 1.04, 0.09, ivory);
-        const reflector = part(unit, amber, road.offset(d, -4.95, 0.92));
-        reflector.scale.set(0.1, 0.12, 0.1);
-    }
-    for (let d = 5; d < road.lengthMeters; d += 8) {
-        part(unit, amber, road.offset(d, 0, 0.022)).scale.set(0.085, 0.024, 0.085);
+        if (rails.some(([from, to, side]) => side < 0 && d >= from - 3 && d <= to + 3)) continue;
+        aligned(unit, ivory, d, -4.95, 0.51).scale.set(0.125, 1.12, 0.05);
+        aligned(unit, charcoal, d, -4.95, 0.07).scale.set(0.14, 0.19, 0.075);
+        reflector(d, -4.95, 0.93);
     }
 
-    // The utility line tracks the cut bank and sags slightly between spans.
-    let previous;
-    for (let d = 28; d < road.lengthMeters; d += 38) {
-        const top = road.offset(d, 5.55, 8.4);
-        part(new THREE.CylinderGeometry(0.095, 0.16, 8.7, 9), wood, road.offset(d, 5.55, 4.34));
+    // Sloped cat's eyes fit in the gap between the double yellow lines.
+    const stud = new THREE.CylinderGeometry(0.043, 0.082, 0.026, 4).rotateY(Math.PI / 4);
+    for (let d = 5; d < road.lengthMeters; d += 8) {
+        aligned(stud, charcoal, d, 0, 0.022);
+        aligned(unit, amber, d, 0, 0.024).scale.set(0.069, 0.017, 0.103);
+    }
+
+    // Seat each wire on its own insulator even as the road turns back on itself.
+    const pole = new THREE.CylinderGeometry(0.095, 0.16, 8.7, 9);
+    const insulator = new THREE.CylinderGeometry(0.046, 0.069, 0.105, 8);
+    const previous = new Map();
+    for (let d = 37; d < road.lengthMeters; d += 38) {
+        part(pole, wood, road.offset(d, 5.55, 4.3));
         beam(road.offset(d, 4.8, 8.15), road.offset(d, 6.3, 8.15), 0.1, 0.1, wood);
-        if (previous) {
-            for (const shift of [-0.58, 0.58]) {
-                let last;
-                for (let i = 0; i <= 12; i++) {
+        for (const shift of [-0.58, 0.58]) {
+            const l = 5.55 + shift;
+            beam(road.offset(d, 5.55, 7.57), road.offset(d, l, 8.15), 0.045, 0.045, steel);
+            part(insulator, ivory, road.offset(d, l, 8.25));
+            const top = road.offset(d, l, 8.3);
+            const start = previous.get(shift);
+            if (start) {
+                let last = start;
+                for (let i = 1; i <= 12; i++) {
                     const t = i / 12;
-                    const p = previous.clone().lerp(top, t);
+                    const p = start.clone().lerp(top, t);
                     p.y -= 3.2 * t * (1 - t);
-                    p.x += shift;
-                    if (last) beam(last, p, 0.024, 0.024, cable);
+                    beam(last, p, 0.024, 0.024, charcoal);
                     last = p;
                 }
             }
+            previous.set(shift, top);
         }
-        previous = top;
     }
-    for (const [d, side] of [[93, 1], [275, -1]]) {
-        const pos = road.offset(d, side * 4.8);
-        const tangent = road.frame(d).tangent;
-        level.createNewtCrossingSign(pos.x, pos.z, Math.atan2(-side * tangent.x, -side * tangent.z));
-    }
-    level.mergeStaticObjects([...level.levelObjects.splice(start), group]);
+    level.mergeStaticObjects([group]);
 }

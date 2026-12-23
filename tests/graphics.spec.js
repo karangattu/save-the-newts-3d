@@ -5,6 +5,34 @@ const path = require('path');
 test.use({ launchOptions: { args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } });
 
 test.describe('Graphics and flashlight enhancements', () => {
+    test('crossing signs show the printed face ahead of the post on both approaches', async ({ page }) => {
+        const results = await page.evaluate(async () => {
+            const THREE = await import('three');
+            const { LevelManager } = await import('/js/levels.js');
+            const { NEWT_CROSSINGS } = await import('/js/limekiln.js');
+            const { buildRoadside } = await import('/js/roadside.js');
+            const level = new LevelManager(new THREE.Scene());
+            const road = level.createAlmaBridgeRoadCurve();
+            buildRoadside(level);
+            const symbol = level.getNewtCrossingSignTexture();
+            // Raycast the finished batches from eye level. A post piercing the
+            // print will be hit first, and mirrored lettering faces away.
+            return NEWT_CROSSINGS.flatMap(([d, side]) => [-1, 1].map(direction => {
+                function firstHit(height) {
+                    const origin = road.offset(d - direction * 3, side * 4, 1.7);
+                    const aim = road.offset(d, side * 4.8, height).sub(origin).normalize();
+                    const [hit] = new THREE.Raycaster(origin, aim).intersectObjects(level.levelObjects);
+                    return hit.face.normal.dot(aim) < 0 ? hit.object.material.map : null;
+                }
+                return { symbol: firstHit(2.12) === symbol, label: !!firstHit(1.32) };
+            }));
+        });
+        expect(results).toHaveLength(4);
+        for (const result of results) {
+            expect(result).toEqual({ symbol: true, label: true });
+        }
+    });
+
     test('renderer uses ACES tone mapping and sRGB output', async () => {
         const mainJsPath = path.resolve(__dirname, '../js/main.js');
         const mainJsSource = await fs.readFile(mainJsPath, 'utf8');

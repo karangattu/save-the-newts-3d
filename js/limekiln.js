@@ -2,6 +2,7 @@ import * as THREE from 'three';
 
 export const ROAD_WIDTH = 7.6;
 export const SHOULDER = ROAD_WIDTH / 2 + 1.1;
+export const NEWT_CROSSINGS = [[93, 1], [275, -1]]; // distance, side
 
 // Metres in a local frame looking up the trailhead approach (-Z).
 // The road wraps left around the inlet and returns down the quarry side.
